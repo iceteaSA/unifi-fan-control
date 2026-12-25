@@ -969,11 +969,16 @@ calculate_drive_pwm_floor() {
     fi
 }
 
+# Find new device nodes. Disks can come later than the daemon after a power cut.
 detect_drives() {
     local device
+    local known
 
     for device in "$DRIVE_DEV_DIR"/nvme?n? "$DRIVE_DEV_DIR"/sd?; do
         [[ -e "$device" ]] || continue
+        for known in "${DRIVE_DEVICES[@]}"; do
+            [[ "$known" == "$device" ]] && continue 2
+        done
         DRIVE_DEVICES+=("$device")
         if [[ "$device" == "$DRIVE_DEV_DIR"/nvme?n? ]]; then
             DRIVE_METHODS+=("nvme")
@@ -1001,10 +1006,8 @@ update_drive_temperature() {
     if [[ -n "$DRIVE_LAST_CHECK" ]] && ((UPTIME_NOW - DRIVE_LAST_CHECK < DRIVE_CHECK_INTERVAL)); then
         return
     fi
-    if [[ -z "$DRIVE_LAST_CHECK" ]]; then
-        detect_drives
-    fi
     DRIVE_LAST_CHECK=$UPTIME_NOW
+    detect_drives
     ((${#DRIVE_DEVICES[@]} > 0)) || return
     DRIVE_READ_FAILURES=0
 
