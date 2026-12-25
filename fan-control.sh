@@ -948,6 +948,22 @@ finish_drive_read() {
     DRIVE_READ_TEMP=$raw_temp
 }
 
+# Try smartctl for an NVMe drive after its nvme job failed. A hung nvme job used the
+# common limit, so this job gets its own.
+retry_drive_with_smartctl() {
+    local device=$1
+    local pid=${READER_PIDS[${device##*/}]}
+    local polls=20
+
+    READ_POLLS_LEFT=$READ_LIMIT_POLLS
+    # A killed job needs a moment to end, and no second job starts before that.
+    while ((polls > 0)) && [[ -n "$pid" ]] && signal_reader_group -0 "$pid"; do
+        read -r -t 0.05 -u "$READER_WAIT_FD" _
+        polls=$((polls - 1))
+    done
+    start_drive_read "$device" "smartctl" && finish_drive_read "$device" "smartctl"
+}
+
 # Read the warning temperature after the first good reading. For smartctl, it is in
 # the output of that reading.
 read_drive_warning_temperature() {
@@ -1040,7 +1056,7 @@ update_drive_temperature() {
             if finish_drive_read "$device" "${DRIVE_METHODS[$index]}"; then
                 drive_read_ok=true
             elif [[ "${DRIVE_METHODS[$index]}" = "nvme" && -z "${DRIVE_LAST_GOOD_TEMPS[$index]}" ]] &&
-                start_drive_read "$device" "smartctl" && finish_drive_read "$device" "smartctl"; then
+                retry_drive_with_smartctl "$device"; then
                 # The nvme tool gave no reading yet, so it can be missing.
                 DRIVE_METHODS[index]="smartctl"
                 drive_read_ok=true

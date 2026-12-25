@@ -152,4 +152,18 @@ start_daemon
 wait_for_file_value "$SANDBOX/hwmon/hwmon0/pwm1" 148 10
 finish "a timeout command without -k does not affect the reads"
 
+# ── The second tool of an NVMe drive has its own time ───────────────────────
+begin
+touch "$FAN_CONTROL_DRIVE_DEV_DIR/nvme0n1"
+echo '{"temperature":{"current":74}}' >"$SANDBOX/smartctl_response"
+make_tool_hang_on_request nvme
+touch "$SANDBOX/hang_nvme"
+mv "$SANDBOX/bin/smartctl" "$SANDBOX/bin/smartctl.real"
+printf '#!/usr/bin/env bash\n/bin/sleep 0.2\nexec "%s" "$@"\n' "$SANDBOX/bin/smartctl.real" >"$SANDBOX/bin/smartctl"
+chmod +x "$SANDBOX/bin/smartctl"
+start_daemon
+wait_for_log "Detected .*nvme0n1 via smartctl | Temp=74°C" 25 || fail "smartctl got no time after a hung nvme"
+wait_for_file_value "$SANDBOX/hwmon/hwmon0/pwm1" 255 10
+finish "smartctl reads an NVMe drive after nvme hung"
+
 echo "  All ${scenario} reader scenarios passed."
