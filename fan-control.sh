@@ -11,6 +11,7 @@ TEMP_STATE_FILE="${FAN_CONTROL_TEMP_STATE_FILE:-/data/fan-control/temp_state}"
 HWMON_BASE="${FAN_CONTROL_HWMON_BASE:-/sys/class/hwmon}"
 VERSION_FILE="${FAN_CONTROL_VERSION_FILE:-/data/fan-control/VERSION}"
 DRIVE_DEV_DIR="${FAN_CONTROL_DRIVE_DEV_DIR:-/dev}"
+STATUS_FILE="${FAN_CONTROL_STATUS_FILE:-/run/fan-control.status}"
 
 # Define default configuration values
 DEFAULT_MIN_PWM=91                                    # Minimum active fan speed (0-255)
@@ -616,11 +617,14 @@ SMOOTHED_TEMP=50     # Current smoothed temperature
 LAST_ADJUSTMENT=0    # Timestamp of last PWM optimization
 LAST_AVG_TEMP=0      # Previous temperature (for deadband calculations)
 TEMP_READ_FAILURES=0 # Track consecutive temperature reading failures
+CPU_WAS_READABLE=false
 DRIVE_TEMP_AVAILABLE=false
 DRIVE_DEVICES=()
 DRIVE_METHODS=()
 DRIVE_READ_FAILURE_LOGGED=()
 DRIVE_LAST_GOOD_TEMPS=() # Empty for a drive that never gave a reading since the start
+DRIVE_FAILED_CHECKS=()   # Consecutive failed checks of each drive that was readable
+DRIVE_READ_FAILURES=0    # The highest value in DRIVE_FAILED_CHECKS
 DRIVE_TEMP=0
 DRIVE_WARNING_TEMP="unknown"
 DRIVE_PWM_FLOOR=0
@@ -727,6 +731,7 @@ get_smoothed_temp() {
     else
         # Reset failure counter on successful read
         TEMP_READ_FAILURES=0
+        CPU_WAS_READABLE=true
         raw_temp=$(echo "$raw_temp_output" | awk '{print int($1)}')
     fi
 
@@ -935,6 +940,7 @@ detect_drive_temperature() {
         DRIVE_METHODS+=("$method")
         DRIVE_READ_FAILURE_LOGGED+=(false)
         DRIVE_LAST_GOOD_TEMPS+=("")
+        DRIVE_FAILED_CHECKS+=(0)
         index=$((${#DRIVE_DEVICES[@]} - 1))
         if [[ "$drive_read_ok" = true ]]; then
             DRIVE_LAST_GOOD_TEMPS[index]=$DRIVE_READ_TEMP
@@ -984,6 +990,7 @@ update_drive_temperature() {
         return
     fi
     DRIVE_LAST_CHECK=$now
+    DRIVE_READ_FAILURES=0
 
     for index in "${!DRIVE_DEVICES[@]}"; do
         drive_read_ok=false
@@ -1005,9 +1012,16 @@ update_drive_temperature() {
             fi
             DRIVE_READ_FAILURE_LOGGED[index]=false
             DRIVE_LAST_GOOD_TEMPS[index]=$DRIVE_READ_TEMP
+            DRIVE_FAILED_CHECKS[index]=0
             any_read_ok=true
         fi
         last_good_temp=${DRIVE_LAST_GOOD_TEMPS[$index]}
+        if [[ "$drive_read_ok" = false && -n "$last_good_temp" ]]; then
+            DRIVE_FAILED_CHECKS[index]=$((DRIVE_FAILED_CHECKS[index] + 1))
+            if ((DRIVE_FAILED_CHECKS[index] > DRIVE_READ_FAILURES)); then
+                DRIVE_READ_FAILURES=${DRIVE_FAILED_CHECKS[$index]}
+            fi
+        fi
 
         # A failed read says nothing about the heat of the drive, so its last good
         # temperature counts until the device node is gone.
@@ -1384,11 +1398,32 @@ get_state_name() {
     esac
 }
 
+# Write one line for a watch outside of the daemon. A failure is silent, because
+# a log line in each loop would use up the daily log limit of the unit. The watch
+# sees the failure as an old time value.
+write_status_line() {
+    local version=$FAN_CONTROL_VERSION
+    local pwm=$LAST_PWM
+    local cpu="none"
+    local drive="none"
+
+    [[ "$version" == "unknown" ]] && version="none"
+    ((pwm < 0)) && pwm="none"
+    [[ "$CPU_WAS_READABLE" == true ]] && cpu=$SMOOTHED_TEMP
+    [[ -n "$DRIVE_FLOOR_DEVICE" ]] && drive=$DRIVE_TEMP
+
+    {
+        echo "time=$(date +%s) version=${version} state=$(get_state_name "$CURRENT_STATE") pwm=${pwm} cpu=${cpu} drive=${drive} floor=${DRIVE_PWM_FLOOR} cpu_failures=${TEMP_READ_FAILURES} drive_failures=${DRIVE_READ_FAILURES}" >"${STATUS_FILE}.tmp" &&
+            mv -f "${STATUS_FILE}.tmp" "$STATUS_FILE"
+    } 2>/dev/null
+}
+
 # Main loop
 declare -i loop_counter=0
 declare -i pwm_recheck_counter=0
 while true; do
     update_fan_state
+    write_status_line
 
     if [[ "$FAN_PWM_AUTODETECT" != "false" ]]; then
         pwm_recheck_counter=$((pwm_recheck_counter + 1))
