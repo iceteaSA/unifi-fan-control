@@ -803,10 +803,13 @@ read_smartctl_temperature() {
     local smart_log
     local raw_temp
     local warning_temp
+    local exit_status=0
 
-    if ! smart_log=$(smartctl -j -a "$device" 2>/dev/null); then
-        return 1
-    fi
+    # Bit 0 is a bad command line and bit 1 is a device that did not open. The
+    # higher bits report faults in the drive and its logs, also old ones, beside
+    # a good temperature.
+    smart_log=$(smartctl -j -a "$device" 2>/dev/null) || exit_status=$?
+    (((exit_status & 3) == 0)) || return 1
     raw_temp=$(json_number "$smart_log" "current")
     [[ "$raw_temp" =~ ^[0-9]+$ ]] || return 1
     ((raw_temp >= 0 && raw_temp <= 120)) || return 1
