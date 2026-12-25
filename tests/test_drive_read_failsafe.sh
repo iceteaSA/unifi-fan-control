@@ -90,4 +90,67 @@ run_loops 10
 assert_pwm 214 "the drive is tried again at each check"
 finish "a drive that was never readable is retried and does not count"
 
+# ── Three checks without a reading raise the floor to the safe speed ────────
+begin
+add_drive sda 44
+start_daemon
+run_loops 2
+assert_pwm 0 "cool drive"
+touch "$SANDBOX/smartctl_fail_sda"
+run_loops 2
+assert_pwm 0 "two failed checks"
+run_loops 1
+assert_pwm 25 "the ramp starts at the third failed check"
+run_loops 8
+assert_pwm 173 "safe speed"
+assert_eq "$(grep -c "No drive gave a reading in 3 checks" "$SANDBOX/syslog")" "1" "one fail-safe log line: "
+rm "$SANDBOX/smartctl_fail_sda"
+run_loops 1
+assert_pwm 0 "the first good reading ends the safe speed"
+touch "$SANDBOX/smartctl_fail_sda"
+run_loops 2
+assert_pwm 0 "the count starts again after a good reading"
+finish "three checks without a reading give the safe speed"
+
+# ── The safe speed is a minimum, not a replacement for a higher floor ───────
+begin
+add_drive sda 65
+start_daemon
+run_loops 10
+touch "$SANDBOX/smartctl_fail_sda"
+run_loops 5
+assert_pwm 214 "floor above the safe speed"
+finish "the safe speed does not lower a higher floor"
+
+# ── The only drive node disappears ─────────────────────────────────────────
+begin
+add_drive sda 57
+start_daemon
+run_loops 8
+rm "$FAN_CONTROL_DRIVE_DEV_DIR/sda" "$SANDBOX/smartctl_response_sda"
+run_loops 2
+assert_pwm 148 "the floor holds until the fail-safe"
+run_loops 3
+assert_pwm 173 "no device node is left"
+finish "a drive that disappears does not stop the fan"
+
+# ── One readable drive is sufficient ───────────────────────────────────────
+begin
+add_drive sda 44
+add_drive sdb 43
+start_daemon
+touch "$SANDBOX/smartctl_fail_sda"
+run_loops 6
+assert_pwm 0 "one of two drives is readable"
+finish "one failed drive beside a readable drive does not start the fail-safe"
+
+# ── A drive without a sensor must not hold the fans at the safe speed ───────
+begin
+add_drive sda 0
+echo '{"device":{"name":"x"}}' >"$SANDBOX/smartctl_response_sda"
+start_daemon
+run_loops 8
+assert_pwm 0 "only a drive without a sensor"
+finish "a drive without a sensor does not start the fail-safe"
+
 echo "  All ${scenario} drive read fail-safe scenarios passed."

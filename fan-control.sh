@@ -307,6 +307,7 @@ fi
 # Derived values
 FAN_ACTIVATION_TEMP=$((MIN_TEMP + HYSTERESIS))
 TAPER_DURATION=$((TAPER_MINS * 60))
+SAFE_PWM=$(((MIN_PWM + MAX_PWM) / 2)) # Fan speed when the need for cooling is not known
 
 ###[ RUNTIME CHECKS ]##########################################################
 # Check for ubnt-systool availability
@@ -567,6 +568,9 @@ DRIVE_LAST_FLOOR_TEMP=0
 DRIVE_LAST_FLOOR_PWM=0
 DRIVE_LAST_CHECK=0
 DRIVE_ALL_READ_FAILURE_LOGGED=false
+DRIVE_WAS_READABLE=false       # At least one drive gave a reading since the start
+DRIVE_CHECKS_WITHOUT_READING=0 # Consecutive checks in which no drive gave a reading
+DRIVE_FAILSAFE_CHECKS=3
 LOG_TEMP_CHANGE_THRESHOLD=2
 LAST_LOGGED_RAW_TEMP=""
 LAST_LOGGED_SMOOTHED_TEMP=""
@@ -864,6 +868,7 @@ detect_drive_temperature() {
         index=$((${#DRIVE_DEVICES[@]} - 1))
         if [[ "$drive_read_ok" = true ]]; then
             DRIVE_LAST_GOOD_TEMPS[index]=$DRIVE_READ_TEMP
+            DRIVE_WAS_READABLE=true
             warning_temp_display="not reported"
             if [[ "$DRIVE_WARNING_TEMP" =~ ^[0-9]+$ ]]; then
                 warning_temp_display="${DRIVE_WARNING_TEMP}°C"
@@ -901,6 +906,7 @@ update_drive_temperature() {
     local drive_read_ok=false
     local hottest_index=-1
     local last_good_temp
+    local any_read_ok=false
 
     [[ "$DRIVE_TEMP_AVAILABLE" = true ]] || return
     now=$(date +%s)
@@ -929,6 +935,7 @@ update_drive_temperature() {
             fi
             DRIVE_READ_FAILURE_LOGGED[index]=false
             DRIVE_LAST_GOOD_TEMPS[index]=$DRIVE_READ_TEMP
+            any_read_ok=true
         fi
         last_good_temp=${DRIVE_LAST_GOOD_TEMPS[$index]}
 
@@ -954,6 +961,13 @@ update_drive_temperature() {
         fi
     done
 
+    if [[ "$any_read_ok" = true ]]; then
+        DRIVE_WAS_READABLE=true
+        DRIVE_CHECKS_WITHOUT_READING=0
+    elif [[ "$DRIVE_WAS_READABLE" = true ]]; then
+        DRIVE_CHECKS_WITHOUT_READING=$((DRIVE_CHECKS_WITHOUT_READING + 1))
+    fi
+
     if ((hottest_index >= 0)); then
         DRIVE_FLOOR_DEVICE="${DRIVE_DEVICES[$hottest_index]}"
         calculate_drive_pwm_floor
@@ -964,12 +978,30 @@ update_drive_temperature() {
             DRIVE_LAST_FLOOR_TEMP=$DRIVE_TEMP
             DRIVE_LAST_FLOOR_PWM=$DRIVE_PWM_FLOOR
         fi
+    elif [[ "$DRIVE_WAS_READABLE" = true ]]; then
+        # No device node is left. The floor holds until the fail-safe replaces it,
+        # because a drive can also disappear while it is hot.
+        DRIVE_FLOOR_DEVICE=""
+        if ((DRIVE_CHECKS_WITHOUT_READING >= DRIVE_FAILSAFE_CHECKS)); then
+            DRIVE_PWM_FLOOR=0
+        fi
     else
+        # A drive without a sensor never gives a reading. The fail-safe must not
+        # count it, or the fans would stay at the safe speed for ever.
         DRIVE_PWM_FLOOR=0
         DRIVE_FLOOR_DEVICE=""
         if [[ "$DRIVE_ALL_READ_FAILURE_LOGGED" = false ]]; then
             logger -t fan-control "DRIVE: All cached drives unreadable; floor disabled"
             DRIVE_ALL_READ_FAILURE_LOGGED=true
+        fi
+    fi
+
+    if ((DRIVE_CHECKS_WITHOUT_READING >= DRIVE_FAILSAFE_CHECKS)); then
+        if ((DRIVE_PWM_FLOOR < SAFE_PWM)); then
+            DRIVE_PWM_FLOOR=$SAFE_PWM
+        fi
+        if ((DRIVE_CHECKS_WITHOUT_READING == DRIVE_FAILSAFE_CHECKS)); then
+            logger -t fan-control "DRIVE: No drive gave a reading in ${DRIVE_FAILSAFE_CHECKS} checks; floor is at least ${SAFE_PWM}pwm"
         fi
     fi
 }
@@ -1013,6 +1045,9 @@ set_fan_speed() {
         else
             new_speed=$DRIVE_PWM_FLOOR
             reason="Drive temperature floor: ${DRIVE_TEMP}°C"
+            if ((DRIVE_CHECKS_WITHOUT_READING >= DRIVE_FAILSAFE_CHECKS)); then
+                reason="Drive read fail-safe"
+            fi
         fi
     fi
 
