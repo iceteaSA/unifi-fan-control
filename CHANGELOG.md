@@ -5,6 +5,30 @@ All notable changes to the UCG Max Fan Control project will be documented in thi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.3](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.2...v1.2.3) (2026-12-25)
+
+
+### Bug Fixes
+
+* accept a temperature beside old drive faults ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* apply the drive floor while the CPU is steady ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* find drives that appear after the start ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* give smartctl its own time after a hung nvme ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* hold the safe speed when no drive is readable ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* keep the device cool after a failed read, a hung tool or a stop ([#52](https://github.com/iceteaSA/unifi-fan-control/issues/52)) ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* keep the last good temperature of a failed drive ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* leave the fans at the safe speed after a stop ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* limit the run time of each hardware read ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* never count an old or lost reading as good ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* ramp down while the CPU is steady ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* read each sensor in a background job ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* reset the configured fan channel on uninstall ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* stop the memory growth of the reader jobs ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* time the drive checks with the uptime ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* treat readings below 5 degrees as failed reads ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* write a status line for an outside watch ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+* write the wanted fan speed in each loop ([bfd64e4](https://github.com/iceteaSA/unifi-fan-control/commit/bfd64e4eaa976a515ef33d9763bf0f9245345db9))
+
 ## [1.2.2](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.1...v1.2.2) (2026-08-09)
 
 
