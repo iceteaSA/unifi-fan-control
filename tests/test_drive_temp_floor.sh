@@ -129,7 +129,7 @@ echo "  ✓ Scenario ${scenario}: cool drive leaves hot CPU in control"
 stop_daemon
 cleanup_sandbox
 
-# ── Scenario 6: a failed read drops the floor without forcing MAX_PWM ────────
+# ── Scenario 6: a failed read keeps the floor without forcing MAX_PWM ────────
 scenario=$((scenario + 1))
 setup_sandbox
 echo "45" >"$SANDBOX/cputemp"
@@ -142,13 +142,13 @@ DRIVE_CHECK_INTERVAL=15
 CONFIG
 
 start_daemon
-wait_for_file_gt "$SANDBOX/hwmon/hwmon0/pwm1" 0 10 || fail "hot drive should establish a floor"
+wait_for_file_value "$SANDBOX/hwmon/hwmon0/pwm1" "148" 10 || fail "hot drive should establish a floor"
 touch "$SANDBOX/nvme_fail"
 wait_for_log "DRIVE:.*read failed" 20 || fail "failed drive read was not logged"
-wait_for_file_value "$SANDBOX/hwmon/hwmon0/pwm1" "0" 10 || fail "failed drive read should drop floor"
-assert_eq "$(get_pwm)" "0" "failed drive read must not force MAX_PWM: "
+/bin/sleep 1
+assert_eq "$(get_pwm)" "148" "failed drive read must keep the floor and not force MAX_PWM: "
 
-echo "  ✓ Scenario ${scenario}: drive read failure drops floor without MAX_PWM"
+echo "  ✓ Scenario ${scenario}: drive read failure keeps floor without MAX_PWM"
 
 stop_daemon
 cleanup_sandbox

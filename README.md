@@ -34,6 +34,15 @@ consoles and gateways running full UniFi OS.
   - Identifies active fans by RPM reading and write-tests each channel
   - All detected fans receive the same PWM value
 - **Drive Temperature Floor**: Raises PWM for a hot NVMe or SATA drive without changing the CPU curve
+- **Fail-Safe Cooling**: A failure ends with moving air
+  - A drive that fails a read keeps its last good temperature
+  - After 3 checks in which no drive gives a reading, the fans run at the safe speed or faster
+  - The safe speed is the middle between `MIN_PWM` and `MAX_PWM` (173 with the defaults)
+  - A stop or a failed start leaves the fans at the safe speed, not at 0
+  - Each hardware read is a background job, and the control loop waits for it for a maximum of 10 seconds
+  - Each loop writes the wanted fan speed again, which corrects a channel that the firmware reset
+  - A drive that appears after the start is found at the next drive check
+- **Status Line**: `/run/fan-control.status` gives the current values to an outside watch
 
 ## Installation
 ```bash
@@ -181,6 +190,9 @@ SET: 120→255pwm | Reason: EMERGENCY: Temp 86℃ ≥ 85℃
 
 # Drive Temperature Floor
 DRIVE: Detected /dev/nvme0n1 via nvme | Temp=47℃ | wctemp=83℃
+DRIVE: /dev/sda read failed; keeping its last good temperature 57℃
+DRIVE: No drive gave a reading in 3 checks; floor is at least 173pwm
+DRIVE: /dev/sda read recovered
 
 # Enhanced Learning System
 LEARNING: 80→85pwm (+5 (rising temp 2℃)) [Rate=7]
@@ -214,6 +226,33 @@ View logs with:
 journalctl -u fan-control.service -f          # Live monitoring
 journalctl -u fan-control.service --since "10 minutes ago"  # Recent history
 ```
+
+### Status Line for an Outside Watch
+
+Each control loop replaces `/run/fan-control.status` with one line. Only root can read the file.
+
+```text
+time=1766692800 version=1.2.3 state=OFF pwm=148 cpu=45 drive=57 floor=148 cpu_failures=0 drive_failures=0
+```
+
+| Field | Meaning |
+|-------|---------|
+| `time` | Time of the line, in seconds since the epoch |
+| `version` | Installed version |
+| `state` | `OFF`, `TAPER`, `ACTIVE` or `EMERGENCY` |
+| `pwm` | Last PWM value that the daemon set |
+| `cpu` | Smoothed CPU temperature (°C) |
+| `drive` | Temperature of the hottest drive (°C) |
+| `floor` | Minimum PWM value for the drives |
+| `cpu_failures` | Consecutive failed CPU reads |
+| `drive_failures` | Consecutive failed checks of the drive that failed most |
+
+An unknown value is the word `none`. While reads fail, `cpu` and `drive` keep the last good
+temperature, so also read the failure counters. A drive that gave no reading since the start is
+not in `drive_failures`.
+
+With the default settings, give an alarm when `time` is more than 120 seconds old. The daemon then
+does not run or does not continue. The file stays after a stop.
 
 ## Technical Implementation
 - **Quadratic Response Curve**:

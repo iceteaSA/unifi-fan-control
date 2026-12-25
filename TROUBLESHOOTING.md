@@ -311,6 +311,38 @@ DRIVE_MAX_TEMP=75        # Reach maximum PWM later
 sudo systemctl restart fan-control.service
 ```
 
+### Drive Read Failures
+
+**Symptoms**: `DRIVE:` lines in the log contain `read failed`, or the fans run at a constant speed although the drives are cool.
+
+| Log line | Meaning |
+|----------|---------|
+| `DRIVE: /dev/sda read failed; keeping its last good temperature 57°C` | The drive was readable before. Its last good temperature still counts for the floor. |
+| `DRIVE: /dev/sda read failed; excluding it from floor` | The drive gave no reading since the start, or its device is gone. It does not count for the floor. |
+| `DRIVE: No drive gave a reading in 3 checks; floor is at least 173pwm` | At least one drive was readable before, and now none is. The fans run at the safe speed or faster until the first good reading. |
+| `DRIVE: All cached drives unreadable; floor disabled` | No drive gave a reading since the start. The CPU curve alone controls the fans. |
+| `DRIVE: /dev/sda read recovered` | The drive gives good readings again. |
+
+The controller tries each drive again at each check, and it looks for new drives. These replies count as a failed read:
+
+- no temperature, or a temperature below 5°C or above 120°C
+- `smartctl` ends with bit 0 or bit 1 set in its exit status
+- no reply in 10 seconds, or an earlier read of the same drive did not end
+
+The higher bits of the `smartctl` exit status report faults in the drive or in its logs. They do not stop the temperature reading, but examine the drive when they are set.
+
+**Check**:
+```bash
+for d in /dev/sd?; do
+    sudo smartctl -a "$d" >/dev/null
+    echo "$d exit status $?"
+done
+```
+
+### Fans Run After the Service Stops
+
+This is correct. A stop or a failed start leaves the fans at the safe speed, the middle between `MIN_PWM` and `MAX_PWM`. Nothing else cools the device while the service does not run. `uninstall.sh` sets the fans to 0.
+
 ---
 ## Configuration Issues
 
@@ -508,6 +540,9 @@ ubnt-systool cputemp
 
 # Current PWM value
 cat /sys/class/hwmon/hwmon0/pwm1
+
+# Current status line
+sudo cat /run/fan-control.status
 
 # Current configuration
 cat /data/fan-control/config

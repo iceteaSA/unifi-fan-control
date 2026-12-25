@@ -27,6 +27,13 @@ STUB
     cat >"$SANDBOX/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$SANDBOX/systemctl.log"
+# The daemon leaves its fans at the safe speed when systemd stops it.
+if [[ "$1" == "stop" ]]; then
+    for pwm_file in "$FAN_CONTROL_HWMON_BASE"/hwmon*/pwm1 "$SANDBOX"/raw-device/pwm[12]; do
+        [[ -e "$pwm_file" ]] && echo 173 >"$pwm_file"
+    done
+fi
+exit 0
 STUB
     chmod +x "$SANDBOX/bin/systemctl"
 
@@ -106,6 +113,25 @@ test_raw_device_pwm_reset() {
     printf '✓ Strategy 2 reset raw-device PWM and removed sandbox paths\n'
 }
 
+# The daemon controls only the configured channel here, and a class-level file of
+# a different device hides that channel from the search.
+test_configured_pwm_reset() {
+    prepare_case
+    mkdir -p "$FAN_CONTROL_HWMON_BASE/hwmon0" "$FAN_CONTROL_HWMON_BASE/hwmon1" "$SANDBOX/raw-device"
+    ln -s "$SANDBOX/raw-device" "$FAN_CONTROL_HWMON_BASE/hwmon1/device"
+    printf '0\n' >"$FAN_CONTROL_HWMON_BASE/hwmon0/pwm1"
+    printf '0\n' >"$SANDBOX/raw-device/pwm2"
+    printf 'FAN_PWM_AUTODETECT=false\nFAN_PWM_DEVICE="%s"  # manual\n' \
+        "$SANDBOX/raw-device/pwm2" >"$FAN_CONTROL_INSTALL_DIR/config"
+
+    run_uninstaller
+
+    assert_eq "$(cat "$SANDBOX/raw-device/pwm2")" "0" "configured PWM reset: "
+    assert_eq "$(cat "$FAN_CONTROL_HWMON_BASE/hwmon0/pwm1")" "0" "class PWM reset: "
+    assert_system_files_removed
+    printf '✓ The configured PWM channel is reset\n'
+}
+
 test_no_pwm_devices_warns_cleanly() {
     prepare_case
     mkdir -p "$FAN_CONTROL_HWMON_BASE/hwmon0"
@@ -121,6 +147,7 @@ case "${UNINSTALL_CASE:-all}" in
     all)
         test_class_directory_pwm_reset
         test_raw_device_pwm_reset
+        test_configured_pwm_reset
         test_no_pwm_devices_warns_cleanly
         ;;
     class)
@@ -128,6 +155,9 @@ case "${UNINSTALL_CASE:-all}" in
         ;;
     device)
         test_raw_device_pwm_reset
+        ;;
+    configured)
+        test_configured_pwm_reset
         ;;
     none)
         test_no_pwm_devices_warns_cleanly

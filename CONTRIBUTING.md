@@ -76,7 +76,7 @@ Enhancement suggestions are tracked as GitHub issues. When creating an enhanceme
 - Always validate hardware access before operations
 - Implement error handling for all critical operations
 - Log errors and warnings appropriately
-- Ensure fan safety (never leave fans in undefined state)
+- Ensure fan safety (never leave fans in undefined state). A stop or a failed start leaves the fans at the safe speed, the middle between `MIN_PWM` and `MAX_PWM`, and not at 0. Nothing else cools the device then, and systemd can fail to start the program again. Only `uninstall.sh` ends with 0.
 - Use hysteresis to prevent rapid state oscillations
 
 ### Testing
@@ -90,7 +90,7 @@ shellcheck fan-control.sh install.sh uninstall.sh tests/*.sh tests/lib/*.sh
 shfmt -i 4 -ci -d fan-control.sh install.sh uninstall.sh tests/*.sh tests/lib/*.sh
 ```
 
-The sandboxed suite has 15 tests. CI tests Bash 4.4, 5.1, 5.2, and native Ubuntu under mawk. ShellCheck and shfmt must report zero findings.
+The sandboxed suite has 32 tests. CI tests Bash 4.4, 5.1, 5.2, and native Ubuntu under mawk. ShellCheck and shfmt must report zero findings.
 
 When making changes, test the following scenarios:
 
