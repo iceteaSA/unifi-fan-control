@@ -1374,6 +1374,11 @@ update_fan_state() {
                         elif ((LAST_PWM < DRIVE_PWM_FLOOR)); then
                             # A drive can become hot while the CPU stays steady.
                             set_fan_speed "$target_speed"
+                        elif ((LAST_PWM > target_speed + MAX_PWM_STEP && LAST_PWM > DRIVE_PWM_FLOOR + MAX_PWM_STEP)); then
+                            # A temporary demand ended, for example of a drive. The way
+                            # down ends at the speed for a temperature one deadband
+                            # higher, so that a flutter of 1°C does not move the fan.
+                            set_fan_speed "$(calculate_speed "$((avg_temp + (DEADBAND > 0 ? DEADBAND : 1)))")"
                         else
                             local deadband_log="DEADBAND:  No change | DELTA=${temp_delta}°C"
                             if has_meaningful_temp_change "$avg_temp" "$LAST_LOGGED_DEADBAND_TEMP"; then
