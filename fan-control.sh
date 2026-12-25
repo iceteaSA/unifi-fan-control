@@ -12,6 +12,7 @@ HWMON_BASE="${FAN_CONTROL_HWMON_BASE:-/sys/class/hwmon}"
 VERSION_FILE="${FAN_CONTROL_VERSION_FILE:-/data/fan-control/VERSION}"
 DRIVE_DEV_DIR="${FAN_CONTROL_DRIVE_DEV_DIR:-/dev}"
 STATUS_FILE="${FAN_CONTROL_STATUS_FILE:-/run/fan-control.status}"
+READ_DIR="${FAN_CONTROL_READ_DIR:-/run/fan-control}" # Output of the reader jobs
 UPTIME_FILE="${FAN_CONTROL_UPTIME_FILE:-/proc/uptime}"
 
 # Define default configuration values
@@ -350,33 +351,71 @@ if ! command -v ubnt-systool >/dev/null 2>&1; then
     exit 1
 fi
 
-TIMEOUT_AVAILABLE=true
-if ! command -v timeout >/dev/null 2>&1; then
-    TIMEOUT_AVAILABLE=false
-    logger -t fan-control "WARNING: timeout command not found, hardware reads have no time limit"
-fi
+###[ READER JOBS ]##############################################################
+# Each hardware read is a background job in its own process group, with a file for
+# the output. The loop never waits for the end of a job or of its output, because a
+# process that is stuck in the kernel does not react to signals.
+declare -A READER_PIDS=()
+READ_LIMIT_POLLS=200         # 10 seconds at 0.05 seconds for each poll
+READ_POLLS_LEFT=0            # Jobs that start together use one common limit
+SENSOR_OUTPUT=""             # Output of the last finished job
+exec {READER_WAIT_FD}<> <(:) # Never has data, so that a read from it is a short wait
 
-# Run a hardware tool with a time limit, so that a hung device cannot freeze the
-# fan control. A tool that reaches the limit gives no output and status 1.
-run_with_time_limit() {
-    local limit=10
-    local started=$SECONDS
-    local output
-    local exit_status=0
+# Start the job for a sensor. While an old job of the sensor lives, no second one
+# starts, or stuck jobs would fill the process table.
+start_sensor_read() {
+    local sensor=$1
+    local old_pid=${READER_PIDS[$sensor]:-}
+    shift
 
-    if [[ "$TIMEOUT_AVAILABLE" != true ]]; then
-        "$@"
-        return
-    fi
-
-    output=$(timeout -k 2 "$limit" "$@") || exit_status=$?
-    # Status 124 alone does not show an expired limit: smartctl also ends with
-    # 124 when it sets bits 2 to 6 for a failing drive. Thus the time decides.
-    if ((exit_status != 0 && SECONDS - started >= limit)); then
+    if [[ -n "$old_pid" ]] && kill -0 -- "-$old_pid" 2>/dev/null; then
         return 1
     fi
-    printf '%s\n' "$output"
+    [[ -d "$READ_DIR" ]] || mkdir -p "$READ_DIR" 2>/dev/null
+    rm -f "$READ_DIR/$sensor" 2>/dev/null
+
+    # Job control gives the job its own process group. The job must not inherit the
+    # instance lock, because a stuck job would keep it after a restart.
+    set -m
+    "$@" 2>/dev/null >"$READ_DIR/$sensor" </dev/null 200>&- &
+    READER_PIDS[$sensor]=$!
+    set +m
+}
+
+# Wait for the job of a sensor, set SENSOR_OUTPUT and return the exit status of the
+# tool. A job that reaches the limit gives no output and status 1. Call this
+# function directly and not in $(...), because it changes global variables.
+finish_sensor_read() {
+    local sensor=$1
+    local pid=${READER_PIDS[$sensor]}
+    local exit_status=0
+
+    SENSOR_OUTPUT=""
+    while kill -0 "$pid" 2>/dev/null; do
+        if ((READ_POLLS_LEFT <= 0)); then
+            disown "$pid" 2>/dev/null
+            kill -KILL -- "-$pid" 2>/dev/null
+            return 1
+        fi
+        read -r -t 0.05 -u "$READER_WAIT_FD" _
+        READ_POLLS_LEFT=$((READ_POLLS_LEFT - 1))
+    done
+    wait "$pid" 2>/dev/null || exit_status=$?
+    # A child of the tool can remain, and it would block the next read. The number
+    # of an empty group is forgotten, because a different process can get it.
+    if kill -0 -- "-$pid" 2>/dev/null; then
+        kill -KILL -- "-$pid" 2>/dev/null
+    else
+        READER_PIDS[$sensor]=""
+    fi
+    SENSOR_OUTPUT=$(cat "$READ_DIR/$sensor" 2>/dev/null)
     return "$exit_status"
+}
+
+read_cpu_temperature() {
+    READ_POLLS_LEFT=$READ_LIMIT_POLLS
+    SENSOR_OUTPUT=""
+    start_sensor_read cpu ubnt-systool cputemp && finish_sensor_read cpu
 }
 
 ###[ PWM DEVICE DETECTION ]####################################################
@@ -587,7 +626,11 @@ PID_FILE="${FAN_CONTROL_PID_FILE:-/var/run/fan-control.pid}"
 # Nothing else cools the device after a stop, and systemd can fail to start the
 # daemon again. The known devices include a channel that is excluded at this time.
 cleanup() {
+    local pid
     write_safe_speed "${FAN_PWM_DEVICES[@]}" "${KNOWN_PWM_DEVICES[@]}"
+    for pid in "${READER_PIDS[@]}"; do
+        [[ -n "$pid" ]] && kill -KILL -- "-$pid" 2>/dev/null
+    done
     rm -f "$PID_FILE" 2>/dev/null
 }
 
@@ -619,7 +662,6 @@ LAST_ADJUSTMENT=0    # Timestamp of last PWM optimization
 LAST_AVG_TEMP=0      # Previous temperature (for deadband calculations)
 TEMP_READ_FAILURES=0 # Track consecutive temperature reading failures
 CPU_WAS_READABLE=false
-DRIVE_TEMP_AVAILABLE=false
 DRIVE_DEVICES=()
 DRIVE_METHODS=()
 DRIVE_READ_FAILURE_LOGGED=()
@@ -633,7 +675,7 @@ DRIVE_FLOOR_DEVICE=""
 DRIVE_LAST_FLOOR_DEVICE=""
 DRIVE_LAST_FLOOR_TEMP=0
 DRIVE_LAST_FLOOR_PWM=0
-DRIVE_LAST_CHECK=0 # Uptime in seconds
+DRIVE_LAST_CHECK="" # Uptime in seconds, empty before the first check
 DRIVE_ALL_READ_FAILURE_LOGGED=false
 DRIVE_WAS_READABLE=false       # At least one drive gave a reading since the start
 DRIVE_CHECKS_WITHOUT_READING=0 # Consecutive checks in which no drive gave a reading
@@ -664,7 +706,8 @@ atomic_write_file() {
 }
 
 # Initialize smoothed temp from state file or raw temp
-raw_temp=$(run_with_time_limit ubnt-systool cputemp | awk '{print int($1)}')
+read_cpu_temperature
+raw_temp=$(awk '{print int($1)}' <<<"$SENSOR_OUTPUT")
 if ! [[ "$raw_temp" =~ ^[0-9]+$ ]] || ((10#$raw_temp < MIN_VALID_TEMP)); then
     raw_temp=50
 fi
@@ -719,7 +762,8 @@ has_meaningful_temp_change() {
 
 get_smoothed_temp() {
     local raw_temp_output
-    raw_temp_output=$(run_with_time_limit ubnt-systool cputemp 2>/dev/null)
+    read_cpu_temperature
+    raw_temp_output=$SENSOR_OUTPUT
     local raw_temp
 
     # Check if we got valid output
@@ -853,56 +897,64 @@ json_object_number() {
     printf '%s\n' "$json" | sed -n "/\"${object}\"[[:space:]]*:[[:space:]]*{/,/}/ { s/.*\"${field}\"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p; }" | sed -n '1p'
 }
 
-read_nvme_temperature() {
-    local device="$1"
-    local smart_log
-    local raw_temp
-    local controller
-    local warning_temp
+# Start the reader job of a drive. The method is nvme or smartctl.
+start_drive_read() {
+    local device=$1
+    local method=$2
 
-    smart_log=$(run_with_time_limit nvme smart-log -o json "$device" 2>/dev/null) || return 1
-    raw_temp=$(json_number "$smart_log" "temperature")
-    [[ "$raw_temp" =~ ^[0-9]+$ ]] || return 1
-
-    # nvme-cli reports SMART temperatures in Kelvin; smartctl uses Celsius.
-    DRIVE_READ_TEMP=$((raw_temp - 273))
-    ((DRIVE_READ_TEMP >= MIN_VALID_TEMP && DRIVE_READ_TEMP <= 120)) || return 1
-
-    controller=$(run_with_time_limit nvme id-ctrl -o json "$device" 2>/dev/null || true)
-    warning_temp=$(json_number "$controller" "wctemp")
-    if [[ "$warning_temp" =~ ^[0-9]+$ ]]; then
-        if ((warning_temp >= 273)); then
-            warning_temp=$((warning_temp - 273))
-        fi
-        DRIVE_WARNING_TEMP=$warning_temp
+    [[ -e "$device" ]] || return 1
+    if [[ "$method" == "nvme" ]]; then
+        start_sensor_read "${device##*/}" nvme smart-log -o json "$device"
     else
-        DRIVE_WARNING_TEMP="unknown"
+        start_sensor_read "${device##*/}" smartctl -j -a "$device"
     fi
 }
 
-read_smartctl_temperature() {
-    local device="$1"
-    local smart_log
+# Wait for the reader job of a drive and set DRIVE_READ_TEMP.
+finish_drive_read() {
+    local device=$1
+    local method=$2
     local raw_temp
-    local warning_temp
     local exit_status=0
 
-    # Bit 0 is a bad command line and bit 1 is a device that did not open. The
-    # higher bits report faults in the drive and its logs, also old ones, beside
-    # a good temperature.
-    smart_log=$(run_with_time_limit smartctl -j -a "$device" 2>/dev/null) || exit_status=$?
-    (((exit_status & 3) == 0)) || return 1
-    raw_temp=$(json_number "$smart_log" "current")
-    [[ "$raw_temp" =~ ^[0-9]+$ ]] || return 1
-    ((raw_temp >= MIN_VALID_TEMP && raw_temp <= 120)) || return 1
-
-    DRIVE_READ_TEMP=$raw_temp
-    warning_temp=$(json_object_number "$smart_log" "nvme_composite_temperature_threshold" "warning")
-    if [[ "$warning_temp" =~ ^[0-9]+$ ]]; then
-        DRIVE_WARNING_TEMP=$warning_temp
+    finish_sensor_read "${device##*/}" || exit_status=$?
+    if [[ "$method" == "nvme" ]]; then
+        ((exit_status == 0)) || return 1
+        raw_temp=$(json_number "$SENSOR_OUTPUT" "temperature")
+        [[ "$raw_temp" =~ ^[0-9]+$ ]] || return 1
+        # nvme-cli reports SMART temperatures in Kelvin; smartctl uses Celsius.
+        raw_temp=$((raw_temp - 273))
     else
-        DRIVE_WARNING_TEMP="unknown"
+        # Bit 0 is a bad command line and bit 1 is a device that did not open. The
+        # higher bits report faults in the drive and its logs, also old ones, beside
+        # a good temperature.
+        (((exit_status & 3) == 0)) || return 1
+        raw_temp=$(json_number "$SENSOR_OUTPUT" "current")
+        [[ "$raw_temp" =~ ^[0-9]+$ ]] || return 1
     fi
+    ((raw_temp >= MIN_VALID_TEMP && raw_temp <= 120)) || return 1
+    DRIVE_READ_TEMP=$raw_temp
+}
+
+# Read the warning temperature after the first good reading. For smartctl, it is in
+# the output of that reading.
+read_drive_warning_temperature() {
+    local device=$1
+    local method=$2
+    local warning_temp=""
+
+    if [[ "$method" == "nvme" ]]; then
+        if start_sensor_read "${device##*/}" nvme id-ctrl -o json "$device" &&
+            finish_sensor_read "${device##*/}"; then
+            warning_temp=$(json_number "$SENSOR_OUTPUT" "wctemp")
+        fi
+        if [[ "$warning_temp" =~ ^[0-9]+$ ]] && ((warning_temp >= 273)); then
+            warning_temp=$((warning_temp - 273))
+        fi
+    else
+        warning_temp=$(json_object_number "$SENSOR_OUTPUT" "nvme_composite_temperature_threshold" "warning")
+    fi
+    DRIVE_WARNING_TEMP=${warning_temp:-unknown}
 }
 
 calculate_drive_pwm_floor() {
@@ -917,108 +969,80 @@ calculate_drive_pwm_floor() {
     fi
 }
 
-detect_drive_temperature() {
+detect_drives() {
     local device
-    local device_found=false
-    local warning_temp_display
-    local method
-    local hottest_index=-1
-    local index
-    local drive_read_ok
-
-    [[ "$DRIVE_TEMP_ENABLED" != "false" ]] || return
 
     for device in "$DRIVE_DEV_DIR"/nvme?n? "$DRIVE_DEV_DIR"/sd?; do
         [[ -e "$device" ]] || continue
-        device_found=true
-        method="smartctl"
-        drive_read_ok=false
-
-        if [[ "$device" == "$DRIVE_DEV_DIR"/nvme?n? ]]; then
-            method="nvme"
-            if read_nvme_temperature "$device"; then
-                drive_read_ok=true
-            elif read_smartctl_temperature "$device"; then
-                method="smartctl"
-                drive_read_ok=true
-            fi
-        elif read_smartctl_temperature "$device"; then
-            drive_read_ok=true
-        fi
-
         DRIVE_DEVICES+=("$device")
-        DRIVE_METHODS+=("$method")
+        if [[ "$device" == "$DRIVE_DEV_DIR"/nvme?n? ]]; then
+            DRIVE_METHODS+=("nvme")
+        else
+            DRIVE_METHODS+=("smartctl")
+        fi
         DRIVE_READ_FAILURE_LOGGED+=(false)
         DRIVE_LAST_GOOD_TEMPS+=("")
         DRIVE_FAILED_CHECKS+=(0)
-        index=$((${#DRIVE_DEVICES[@]} - 1))
-        if [[ "$drive_read_ok" = true ]]; then
-            DRIVE_LAST_GOOD_TEMPS[index]=$DRIVE_READ_TEMP
-            DRIVE_WAS_READABLE=true
-            warning_temp_display="not reported"
-            if [[ "$DRIVE_WARNING_TEMP" =~ ^[0-9]+$ ]]; then
-                warning_temp_display="${DRIVE_WARNING_TEMP}°C"
-            fi
-            logger -t fan-control "DRIVE: Detected ${device} via ${method} | Temp=${DRIVE_READ_TEMP}°C | wctemp=${warning_temp_display}"
-
-            if ((hottest_index < 0 || DRIVE_READ_TEMP > DRIVE_TEMP)); then
-                hottest_index=$index
-                DRIVE_TEMP=$DRIVE_READ_TEMP
-            fi
-        else
-            logger -t fan-control "DRIVE: ${device} read failed; excluding it from floor"
-            DRIVE_READ_FAILURE_LOGGED[index]=true
-        fi
     done
-
-    if [[ "$device_found" = true ]]; then
-        DRIVE_TEMP_AVAILABLE=true
-        read_uptime
-        DRIVE_LAST_CHECK=$UPTIME_NOW
-    fi
-
-    if ((hottest_index >= 0)); then
-        DRIVE_FLOOR_DEVICE="${DRIVE_DEVICES[$hottest_index]}"
-        calculate_drive_pwm_floor
-        DRIVE_LAST_FLOOR_DEVICE=$DRIVE_FLOOR_DEVICE
-        DRIVE_LAST_FLOOR_TEMP=$DRIVE_TEMP
-        DRIVE_LAST_FLOOR_PWM=$DRIVE_PWM_FLOOR
-        logger -t fan-control "DRIVE: ${DRIVE_FLOOR_DEVICE} drives floor | Temp=${DRIVE_TEMP}°C | Floor=${DRIVE_PWM_FLOOR}pwm"
-    fi
 }
 
 update_drive_temperature() {
     local index
+    local device
+    local job_started=()
     local drive_read_ok=false
     local hottest_index=-1
     local last_good_temp
     local any_read_ok=false
+    local warning_temp_display
 
-    [[ "$DRIVE_TEMP_AVAILABLE" = true ]] || return
+    [[ "$DRIVE_TEMP_ENABLED" != "false" ]] || return
     read_uptime
-    if ((UPTIME_NOW - DRIVE_LAST_CHECK < DRIVE_CHECK_INTERVAL)); then
+    if [[ -n "$DRIVE_LAST_CHECK" ]] && ((UPTIME_NOW - DRIVE_LAST_CHECK < DRIVE_CHECK_INTERVAL)); then
         return
     fi
+    if [[ -z "$DRIVE_LAST_CHECK" ]]; then
+        detect_drives
+    fi
     DRIVE_LAST_CHECK=$UPTIME_NOW
+    ((${#DRIVE_DEVICES[@]} > 0)) || return
     DRIVE_READ_FAILURES=0
 
+    # All drives start together, so that hung drives delay the loop by one limit
+    # and do not take the time of the good drives.
+    READ_POLLS_LEFT=$READ_LIMIT_POLLS
     for index in "${!DRIVE_DEVICES[@]}"; do
-        drive_read_ok=false
-        if [[ "${DRIVE_METHODS[$index]}" = "nvme" ]]; then
-            if read_nvme_temperature "${DRIVE_DEVICES[$index]}"; then
-                drive_read_ok=true
-            fi
+        job_started[index]=false
+        if start_drive_read "${DRIVE_DEVICES[$index]}" "${DRIVE_METHODS[$index]}"; then
+            job_started[index]=true
         fi
+    done
 
-        if [[ "${DRIVE_METHODS[$index]}" = "smartctl" ]]; then
-            if read_smartctl_temperature "${DRIVE_DEVICES[$index]}"; then
+    for index in "${!DRIVE_DEVICES[@]}"; do
+        device=${DRIVE_DEVICES[$index]}
+        drive_read_ok=false
+        if [[ "${job_started[$index]}" = true ]]; then
+            if finish_drive_read "$device" "${DRIVE_METHODS[$index]}"; then
+                drive_read_ok=true
+            elif [[ "${DRIVE_METHODS[$index]}" = "nvme" && -z "${DRIVE_LAST_GOOD_TEMPS[$index]}" ]] &&
+                start_drive_read "$device" "smartctl" && finish_drive_read "$device" "smartctl"; then
+                # The nvme tool gave no reading yet, so it can be missing.
+                DRIVE_METHODS[index]="smartctl"
                 drive_read_ok=true
             fi
         fi
 
         if [[ "$drive_read_ok" = true ]]; then
+            if [[ -z "${DRIVE_LAST_GOOD_TEMPS[$index]}" ]]; then
+                read_drive_warning_temperature "$device" "${DRIVE_METHODS[$index]}"
+                warning_temp_display="not reported"
+                if [[ "$DRIVE_WARNING_TEMP" =~ ^[0-9]+$ ]]; then
+                    warning_temp_display="${DRIVE_WARNING_TEMP}°C"
+                fi
+                logger -t fan-control "DRIVE: Detected ${device} via ${DRIVE_METHODS[$index]} | Temp=${DRIVE_READ_TEMP}°C | wctemp=${warning_temp_display}"
+            fi
             if [[ "${DRIVE_READ_FAILURE_LOGGED[$index]}" = true ]]; then
-                logger -t fan-control "DRIVE: ${DRIVE_DEVICES[$index]} read recovered"
+                logger -t fan-control "DRIVE: ${device} read recovered"
             fi
             DRIVE_READ_FAILURE_LOGGED[index]=false
             DRIVE_LAST_GOOD_TEMPS[index]=$DRIVE_READ_TEMP
@@ -1036,15 +1060,15 @@ update_drive_temperature() {
         # A failed read says nothing about the heat of the drive, so its last good
         # temperature counts until the device node is gone.
         if [[ "$drive_read_ok" = false ]]; then
-            if [[ -z "$last_good_temp" || ! -e "${DRIVE_DEVICES[$index]}" ]]; then
+            if [[ -z "$last_good_temp" || ! -e "$device" ]]; then
                 if [[ "${DRIVE_READ_FAILURE_LOGGED[$index]}" = false ]]; then
-                    logger -t fan-control "DRIVE: ${DRIVE_DEVICES[$index]} read failed; excluding it from floor"
+                    logger -t fan-control "DRIVE: ${device} read failed; excluding it from floor"
                     DRIVE_READ_FAILURE_LOGGED[index]=true
                 fi
                 continue
             fi
             if [[ "${DRIVE_READ_FAILURE_LOGGED[$index]}" = false ]]; then
-                logger -t fan-control "DRIVE: ${DRIVE_DEVICES[$index]} read failed; keeping its last good temperature ${last_good_temp}°C"
+                logger -t fan-control "DRIVE: ${device} read failed; keeping its last good temperature ${last_good_temp}°C"
                 DRIVE_READ_FAILURE_LOGGED[index]=true
             fi
         fi
@@ -1386,7 +1410,7 @@ fi
 logger -t fan-control "CONFIG: fan-control v${FAN_CONTROL_VERSION} starting"
 logger -t fan-control "START: Optimal=${OPTIMAL_PWM}pwm | Config: MIN=${MIN_TEMP}°C, MAX=${MAX_TEMP}°C, HYST=${HYSTERESIS}°C"
 
-detect_drive_temperature
+update_drive_temperature
 get_smoothed_temp
 if ((SMOOTHED_TEMP >= FAN_ACTIVATION_TEMP)); then
     logger -t fan-control "COLDSTART: Initial temp ${SMOOTHED_TEMP}°C ≥ ${FAN_ACTIVATION_TEMP}°C"
