@@ -112,4 +112,41 @@ assert_contains "$(cat "$SANDBOX/syslog")" "Another instance"
 assert_eq "$(get_pwm)" "255" "PWM in EMERGENCY after a second instance exits: "
 finish "a second instance does not lower the fan speed"
 
+# ── A stop during the start ─────────────────────────────────────────────────
+# The start waits in a stub, so that the signal comes at a known step: first
+# before the config exists, then in the PWM probe after the detection.
+for step in config probe; do
+    begin
+    if [[ "$step" == config ]]; then
+        mv "$SANDBOX/bin/logger" "$SANDBOX/bin/logger.real"
+        cat >"$SANDBOX/bin/logger" <<STUB
+#!/usr/bin/env bash
+touch "$SANDBOX/waiting"
+while [[ -d "$SANDBOX" && ! -e "$SANDBOX/go" ]]; do /bin/sleep 0.05; done
+exec "$SANDBOX/bin/logger.real" "\$@"
+STUB
+        chmod +x "$SANDBOX/bin/logger"
+    else
+        cat >"$SANDBOX/bin/sleep" <<STUB
+#!/usr/bin/env bash
+touch "$SANDBOX/waiting"
+while [[ -d "$SANDBOX" && ! -e "$SANDBOX/go" ]]; do /bin/sleep 0.05; done
+STUB
+    fi
+    start_daemon
+    for ((i = 0; i < 100; i++)); do
+        [[ -e "$SANDBOX/waiting" ]] && break
+        /bin/sleep 0.05
+    done
+    [[ -e "$SANDBOX/waiting" ]] || fail "the start did not reach the step ${step}"
+    kill -TERM "$DAEMON_PID"
+    touch "$SANDBOX/go"
+    status=0
+    wait "$DAEMON_PID" 2>/dev/null || status=$?
+    DAEMON_PID=""
+    assert_eq "$status" "143" "exit status after TERM in step ${step}: "
+    assert_eq "$(get_pwm)" "$SAFE_PWM" "PWM after TERM in step ${step}: "
+    finish "a stop in the start step ${step} leaves the fan at the safe speed"
+done
+
 echo "  All ${scenario} stop and failed start scenarios passed."
