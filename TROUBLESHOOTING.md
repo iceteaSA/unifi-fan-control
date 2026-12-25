@@ -323,11 +323,11 @@ sudo systemctl restart fan-control.service
 | `DRIVE: All cached drives unreadable; floor disabled` | No drive gave a reading since the start. The CPU curve alone controls the fans. |
 | `DRIVE: /dev/sda read recovered` | The drive gives good readings again. |
 
-The controller tries each drive again at each check. These replies count as a failed read:
+The controller tries each drive again at each check, and it looks for new drives. These replies count as a failed read:
 
 - no temperature, or a temperature below 5°C or above 120°C
 - `smartctl` ends with bit 0 or bit 1 set in its exit status
-- no reply in 10 seconds
+- no reply in 10 seconds, or an earlier read of the same drive did not end
 
 The higher bits of the `smartctl` exit status report faults in the drive or in its logs. They do not stop the temperature reading, but examine the drive when they are set.
 
