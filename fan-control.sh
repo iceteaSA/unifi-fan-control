@@ -1284,6 +1284,9 @@ update_fan_state() {
                         if ((LAST_PWM < target_speed)); then
                             logger -t fan-control "DEADBAND:  Forcing adjustment (current ${LAST_PWM}pwm < target ${target_speed}pwm)"
                             set_fan_speed "$target_speed"
+                        elif ((LAST_PWM < DRIVE_PWM_FLOOR)); then
+                            # A drive can become hot while the CPU stays steady.
+                            set_fan_speed "$target_speed"
                         else
                             local deadband_log="DEADBAND:  No change | DELTA=${temp_delta}°C"
                             if has_meaningful_temp_change "$avg_temp" "$LAST_LOGGED_DEADBAND_TEMP"; then
