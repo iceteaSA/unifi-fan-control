@@ -316,6 +316,35 @@ if ! command -v ubnt-systool >/dev/null 2>&1; then
     exit 1
 fi
 
+TIMEOUT_AVAILABLE=true
+if ! command -v timeout >/dev/null 2>&1; then
+    TIMEOUT_AVAILABLE=false
+    logger -t fan-control "WARNING: timeout command not found, hardware reads have no time limit"
+fi
+
+# Run a hardware tool with a time limit, so that a hung device cannot freeze the
+# fan control. A tool that reaches the limit gives no output and status 1.
+run_with_time_limit() {
+    local limit=10
+    local started=$SECONDS
+    local output
+    local exit_status=0
+
+    if [[ "$TIMEOUT_AVAILABLE" != true ]]; then
+        "$@"
+        return
+    fi
+
+    output=$(timeout -k 2 "$limit" "$@") || exit_status=$?
+    # Status 124 alone does not show an expired limit: smartctl also ends with
+    # 124 when it sets bits 2 to 6 for a failing drive. Thus the time decides.
+    if ((exit_status != 0 && SECONDS - started >= limit)); then
+        return 1
+    fi
+    printf '%s\n' "$output"
+    return "$exit_status"
+}
+
 ###[ PWM DEVICE DETECTION ]####################################################
 # Detect writable fan PWM channels and retain their availability state.
 # A zero-RPM reading is not proof that a channel has no fan: shutdown leaves
@@ -596,7 +625,7 @@ atomic_write_file() {
 }
 
 # Initialize smoothed temp from state file or raw temp
-raw_temp=$(ubnt-systool cputemp | awk '{print int($1)}' || echo 50)
+raw_temp=$(run_with_time_limit ubnt-systool cputemp | awk '{print int($1)}' || echo 50)
 if [[ -f "$TEMP_STATE_FILE" ]]; then
     saved_temp=$(cat "$TEMP_STATE_FILE" 2>/dev/null)
     # Validate saved temperature is a number and within reasonable range
@@ -648,7 +677,7 @@ has_meaningful_temp_change() {
 
 get_smoothed_temp() {
     local raw_temp_output
-    raw_temp_output=$(ubnt-systool cputemp 2>/dev/null)
+    raw_temp_output=$(run_with_time_limit ubnt-systool cputemp 2>/dev/null)
     local raw_temp
 
     # Check if we got valid output
@@ -778,7 +807,7 @@ read_nvme_temperature() {
     local controller
     local warning_temp
 
-    smart_log=$(nvme smart-log -o json "$device" 2>/dev/null) || return 1
+    smart_log=$(run_with_time_limit nvme smart-log -o json "$device" 2>/dev/null) || return 1
     raw_temp=$(json_number "$smart_log" "temperature")
     [[ "$raw_temp" =~ ^[0-9]+$ ]] || return 1
 
@@ -786,7 +815,7 @@ read_nvme_temperature() {
     DRIVE_READ_TEMP=$((raw_temp - 273))
     ((DRIVE_READ_TEMP >= 0 && DRIVE_READ_TEMP <= 120)) || return 1
 
-    controller=$(nvme id-ctrl -o json "$device" 2>/dev/null || true)
+    controller=$(run_with_time_limit nvme id-ctrl -o json "$device" 2>/dev/null || true)
     warning_temp=$(json_number "$controller" "wctemp")
     if [[ "$warning_temp" =~ ^[0-9]+$ ]]; then
         if ((warning_temp >= 273)); then
@@ -808,7 +837,7 @@ read_smartctl_temperature() {
     # Bit 0 is a bad command line and bit 1 is a device that did not open. The
     # higher bits report faults in the drive and its logs, also old ones, beside
     # a good temperature.
-    smart_log=$(smartctl -j -a "$device" 2>/dev/null) || exit_status=$?
+    smart_log=$(run_with_time_limit smartctl -j -a "$device" 2>/dev/null) || exit_status=$?
     (((exit_status & 3) == 0)) || return 1
     raw_temp=$(json_number "$smart_log" "current")
     [[ "$raw_temp" =~ ^[0-9]+$ ]] || return 1
