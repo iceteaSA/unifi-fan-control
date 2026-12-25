@@ -26,7 +26,7 @@ SANDBOX=""
 DAEMON_PID=""
 
 setup_sandbox() {
-    SANDBOX=$(mktemp -d /tmp/fanctl-test.XXXXXX)
+    SANDBOX=$(mktemp -d "${TMPDIR:-/tmp}/fanctl-test.XXXXXX")
     export SANDBOX
 
     # Override all device paths to point into the sandbox
@@ -115,6 +115,10 @@ if [[ ! -f "$response_file" ]]; then
 fi
 [[ -f "$response_file" ]] || exit 1
 cat "$response_file"
+exit_file="${SANDBOX:-/tmp}/smartctl_exit_${device_name}"
+if [[ -f "$exit_file" ]]; then
+    exit "$(cat "$exit_file")"
+fi
 STUB
     chmod +x "$SANDBOX/bin/smartctl"
 
@@ -132,11 +136,74 @@ STUB
     : >"$SANDBOX/syslog"
 }
 
+# Replace the clock and the loop sleep, so that a test controls each loop and
+# each drive check. Call after setup_sandbox and before start_daemon.
+# One loop adds CHECK_INTERVAL to the clock. With DRIVE_CHECK_INTERVAL=15, each
+# loop after the first one does one drive check.
+use_stepped_clock() {
+    local real_date_path
+    local real_sleep_path
+    real_date_path=$(command -v date)
+    real_sleep_path=$(PATH="${PATH#"$SANDBOX/bin:"}" command -v sleep)
+
+    echo 1000000 >"$SANDBOX/clock"
+    echo 0 >"$SANDBOX/steps"
+    : >"$SANDBOX/ticks"
+    cat >>"$SANDBOX/config" <<'CONFIG'
+CHECK_INTERVAL=15
+DRIVE_CHECK_INTERVAL=15
+CONFIG
+
+    cat >"$SANDBOX/bin/date" <<STUB
+#!/usr/bin/env bash
+if [[ "\$*" == "+%s" ]]; then
+    exec cat "$SANDBOX/clock"
+fi
+exec "$real_date_path" "\$@"
+STUB
+    chmod +x "$SANDBOX/bin/date"
+
+    # The two-second sleep is the PWM probe at startup, not a loop.
+    cat >"$SANDBOX/bin/sleep" <<STUB
+#!/usr/bin/env bash
+if [[ "\$1" == "2" ]]; then
+    exec "$real_sleep_path" 0.05
+fi
+echo \$((\$(cat "$SANDBOX/clock") + \$1)) >"$SANDBOX/clock"
+echo tick >>"$SANDBOX/ticks"
+while [[ -d "$SANDBOX" && ! -e "$SANDBOX/free_run" ]] &&
+    ((\$(wc -l <"$SANDBOX/ticks") > \$(cat "$SANDBOX/steps"))); do
+    "$real_sleep_path" 0.02
+done
+STUB
+    chmod +x "$SANDBOX/bin/sleep"
+}
+
+# Wait until the daemon completed its first loop and then the given number of
+# additional loops.
+run_loops() {
+    local count="$1"
+    local target
+    local elapsed=0
+    target=$(($(cat "$SANDBOX/steps") + count))
+    echo "$target" >"$SANDBOX/steps"
+    while (($(wc -l <"$SANDBOX/ticks") < target + 1)); do
+        if ((elapsed >= 600)); then
+            echo "TIMEOUT: run_loops ${count} after 30s" >&2
+            cat "$SANDBOX/syslog" >&2
+            return 1
+        fi
+        /bin/sleep 0.05
+        elapsed=$((elapsed + 1))
+    done
+}
+
 # Kill daemon + remove sandbox tmp dir.  Returns (does not exit) so multi-scenario
 # test files can call it between scenarios without terminating the test.
 cleanup_sandbox() {
     if [[ -n "${DAEMON_PID:-}" ]]; then
         kill "$DAEMON_PID" 2>/dev/null || true
+        touch "$SANDBOX/free_run"
         wait "$DAEMON_PID" 2>/dev/null || true
     fi
     DAEMON_PID=""
@@ -165,6 +232,7 @@ start_daemon() {
 stop_daemon() {
     if [[ -n "${DAEMON_PID:-}" ]] && kill -0 "$DAEMON_PID" 2>/dev/null; then
         kill -TERM "$DAEMON_PID" 2>/dev/null || true
+        touch "$SANDBOX/free_run"
         wait "$DAEMON_PID" 2>/dev/null || true
     fi
     DAEMON_PID=""
