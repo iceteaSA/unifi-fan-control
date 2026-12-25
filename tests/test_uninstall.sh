@@ -27,6 +27,13 @@ STUB
     cat >"$SANDBOX/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$SANDBOX/systemctl.log"
+# The daemon leaves its fans at the safe speed when systemd stops it.
+if [[ "$1" == "stop" ]]; then
+    for pwm_file in "$FAN_CONTROL_HWMON_BASE"/hwmon*/pwm1 "$SANDBOX"/raw-device/pwm1; do
+        [[ -e "$pwm_file" ]] && echo 173 >"$pwm_file"
+    done
+fi
+exit 0
 STUB
     chmod +x "$SANDBOX/bin/systemctl"
 

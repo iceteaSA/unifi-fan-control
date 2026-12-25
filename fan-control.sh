@@ -32,6 +32,38 @@ DEFAULT_DRIVE_MIN_TEMP=50
 DEFAULT_DRIVE_MAX_TEMP=70
 DEFAULT_DRIVE_CHECK_INTERVAL=60
 
+###[ SAFE SPEED ]###############################################################
+# Fan speed when the need for cooling is not known: the middle of the PWM range
+SAFE_PWM=$(((DEFAULT_MIN_PWM + DEFAULT_MAX_PWM) / 2))
+
+write_safe_speed() {
+    local pwm_file
+    for pwm_file in "$@"; do
+        [[ -e "$pwm_file" ]] && echo "$SAFE_PWM" 2>/dev/null >"$pwm_file"
+    done
+}
+
+# A failed start leaves no daemon to cool the device, and a restart can fail for
+# the same cause. Until detect_pwm_devices has a result, this function selects
+# the channels by the same rules as the detection.
+cleanup_failed_start() {
+    local class_files=()
+    local pwm_file
+
+    for pwm_file in "$HWMON_BASE"/hwmon*/pwm[1-9]; do
+        [[ -e "$pwm_file" ]] && class_files+=("$pwm_file")
+    done
+
+    if [[ "${FAN_PWM_AUTODETECT:-}" == "false" ]]; then
+        write_safe_speed "$FAN_PWM_DEVICE"
+    elif ((${#class_files[@]} > 0)); then
+        write_safe_speed "${class_files[@]}"
+    else
+        write_safe_speed "$HWMON_BASE"/hwmon*/device/pwm[1-9]
+    fi
+}
+trap cleanup_failed_start EXIT
+
 # Create config file if it doesn't exist
 if [[ ! -f "$CONFIG_FILE" ]]; then
     logger -t fan-control "CONFIG: Creating new config file"
@@ -307,7 +339,7 @@ fi
 # Derived values
 FAN_ACTIVATION_TEMP=$((MIN_TEMP + HYSTERESIS))
 TAPER_DURATION=$((TAPER_MINS * 60))
-SAFE_PWM=$(((MIN_PWM + MAX_PWM) / 2)) # Fan speed when the need for cooling is not known
+SAFE_PWM=$(((MIN_PWM + MAX_PWM) / 2))
 
 ###[ RUNTIME CHECKS ]##########################################################
 # Check for ubnt-systool availability
@@ -347,8 +379,8 @@ run_with_time_limit() {
 
 ###[ PWM DEVICE DETECTION ]####################################################
 # Detect writable fan PWM channels and retain their availability state.
-# A zero-RPM reading is not proof that a channel has no fan: shutdown leaves
-# channels at zero, and excluding one can leave a fan permanently uncontrolled.
+# A zero-RPM reading is not proof that a channel has no fan: a fan can be stopped
+# at startup, and excluding one can leave a fan permanently uncontrolled.
 detect_pwm_devices() {
     local candidates=()
     local writable=()
@@ -550,10 +582,10 @@ mkdir -p "$(dirname "$TEMP_STATE_FILE")" "$(dirname "$OPTIMAL_PWM_FILE")" || {
 # flock is the authoritative guard; stale PID ps-checks can false-positive on PID reuse.
 PID_FILE="${FAN_CONTROL_PID_FILE:-/var/run/fan-control.pid}"
 
+# Nothing else cools the device after a stop, and systemd can fail to start the
+# daemon again. The known devices include a channel that is excluded at this time.
 cleanup() {
-    for _d in "${FAN_PWM_DEVICES[@]}"; do
-        echo 0 >"$_d" 2>/dev/null
-    done
+    write_safe_speed "${FAN_PWM_DEVICES[@]}" "${KNOWN_PWM_DEVICES[@]}"
     rm -f "$PID_FILE" 2>/dev/null
 }
 
@@ -561,6 +593,7 @@ cleanup() {
 exec 200>>"$PID_FILE"
 if ! flock -n 200; then
     logger -t fan-control "ALERT: Another instance already holds the lock (PID $(cat "$PID_FILE" 2>/dev/null))"
+    trap - EXIT # The other instance controls the fans
     exit 1
 fi
 echo $$ >"$PID_FILE"
