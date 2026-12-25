@@ -657,6 +657,7 @@ STATE_EMERGENCY=3 # Critical temperature, maximum fan speed
 CURRENT_STATE=$STATE_OFF
 TAPER_START=0        # Timestamp when taper mode started
 LAST_PWM=-1          # Last PWM value set
+WANTED_PWM=-1        # Last PWM value decided, also when a channel refused it
 SMOOTHED_TEMP=50     # Current smoothed temperature
 LAST_ADJUSTMENT=0    # Timestamp of last PWM optimization
 LAST_AVG_TEMP=0      # Previous temperature (for deadband calculations)
@@ -1172,6 +1173,7 @@ set_fan_speed() {
         fi
     fi
 
+    WANTED_PWM=$new_speed
     if [[ "$new_speed" -ne "$LAST_PWM" ]]; then
         # Note: Due to hardware limitations, the actual PWM value applied may differ from the requested value
         # (e.g., setting 50 might result in ~48, or 100 might result in ~92)
@@ -1288,6 +1290,7 @@ update_fan_state() {
             echo "$MAX_PWM" >"$pwm_dev" 2>/dev/null
         done
         LAST_PWM=$MAX_PWM
+        WANTED_PWM=$MAX_PWM
         CURRENT_STATE=$STATE_ACTIVE # so recovery re-evaluates from a sane state
         return
     fi
@@ -1455,11 +1458,23 @@ write_status_line() {
     } 2>/dev/null
 }
 
+# Write the wanted speed again, because a driver or the firmware can reset a channel
+# at any time. A failure is silent here: set_fan_speed and the detection log it.
+rewrite_wanted_speed() {
+    local pwm_dev
+
+    ((WANTED_PWM >= 0)) || return
+    for pwm_dev in "${FAN_PWM_DEVICES[@]}"; do
+        echo "$WANTED_PWM" 2>/dev/null >"$pwm_dev"
+    done
+}
+
 # Main loop
 declare -i loop_counter=0
 declare -i pwm_recheck_counter=0
 while true; do
     update_fan_state
+    rewrite_wanted_speed
     write_status_line
 
     if [[ "$FAN_PWM_AUTODETECT" != "false" ]]; then
