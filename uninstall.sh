@@ -5,6 +5,7 @@ HWMON_BASE="${FAN_CONTROL_HWMON_BASE:-/sys/class/hwmon}"
 INSTALL_DIR="${FAN_CONTROL_INSTALL_DIR:-/data/fan-control}"
 SERVICE_FILE="${FAN_CONTROL_SERVICE_FILE:-/etc/systemd/system/fan-control.service}"
 PID_FILE="${FAN_CONTROL_PID_FILE:-/var/run/fan-control.pid}"
+CONFIG_FILE="$INSTALL_DIR/config"
 
 # Check for root privileges
 if [ "$(id -u)" -ne 0 ]; then
@@ -45,6 +46,15 @@ if [ "$reset_ok" = false ]; then
             fi
         done
     done
+fi
+
+# The stopped daemon leaves its channel at the safe speed. The search above can miss
+# the channel of FAN_PWM_DEVICE, so read it from the config as the daemon does.
+# shellcheck source=/dev/null
+configured_pwm=$(FAN_PWM_DEVICE="" && . "$CONFIG_FILE" >/dev/null 2>&1 && printf '%s' "$FAN_PWM_DEVICE") || configured_pwm=""
+if [ -n "$configured_pwm" ] && [ -e "$configured_pwm" ]; then
+    echo "Resetting $configured_pwm to 0..."
+    echo 0 >"$configured_pwm" 2>/dev/null && reset_ok=true
 fi
 
 [ "$reset_ok" = false ] && echo "Warning: No PWM devices found to reset"
