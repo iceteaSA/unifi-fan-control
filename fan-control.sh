@@ -379,6 +379,8 @@ start_sensor_read() {
     fi
     [[ -d "$READ_DIR" ]] || mkdir -p "$READ_DIR" 2>/dev/null
     rm -f "$READ_DIR/$sensor" 2>/dev/null
+    # An old sample that stays could count as the result of this job.
+    [[ ! -e "$READ_DIR/$sensor" ]] || return 1
 
     # Job control gives the job its own process group. The job must not inherit the
     # instance lock, because a stuck job would keep it after a restart.
@@ -389,7 +391,7 @@ start_sensor_read() {
 }
 
 # Wait for the job of a sensor, set SENSOR_OUTPUT and return the exit status of the
-# tool. A job that reaches the limit gives no output and status 1. Call this
+# tool. A job that reaches the limit or writes nothing gives status 1. Call this
 # function directly and not in $(...), because it changes global variables.
 finish_sensor_read() {
     local sensor=$1
@@ -401,6 +403,7 @@ finish_sensor_read() {
         if ((READ_POLLS_LEFT <= 0)); then
             disown "$pid" 2>/dev/null
             signal_reader_group -KILL "$pid"
+            rm -f "$READ_DIR/$sensor" 2>/dev/null
             return 1
         fi
         read -r -t 0.05 -u "$READER_WAIT_FD" _
@@ -415,6 +418,8 @@ finish_sensor_read() {
         READER_PIDS[$sensor]=""
     fi
     SENSOR_OUTPUT=$(cat "$READ_DIR/$sensor" 2>/dev/null)
+    rm -f "$READ_DIR/$sensor" 2>/dev/null
+    [[ -n "$SENSOR_OUTPUT" ]] || return 1
     return "$exit_status"
 }
 
