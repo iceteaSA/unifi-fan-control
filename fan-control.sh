@@ -12,6 +12,7 @@ HWMON_BASE="${FAN_CONTROL_HWMON_BASE:-/sys/class/hwmon}"
 VERSION_FILE="${FAN_CONTROL_VERSION_FILE:-/data/fan-control/VERSION}"
 DRIVE_DEV_DIR="${FAN_CONTROL_DRIVE_DEV_DIR:-/dev}"
 STATUS_FILE="${FAN_CONTROL_STATUS_FILE:-/run/fan-control.status}"
+UPTIME_FILE="${FAN_CONTROL_UPTIME_FILE:-/proc/uptime}"
 
 # Define default configuration values
 DEFAULT_MIN_PWM=91                                    # Minimum active fan speed (0-255)
@@ -632,7 +633,7 @@ DRIVE_FLOOR_DEVICE=""
 DRIVE_LAST_FLOOR_DEVICE=""
 DRIVE_LAST_FLOOR_TEMP=0
 DRIVE_LAST_FLOOR_PWM=0
-DRIVE_LAST_CHECK=0
+DRIVE_LAST_CHECK=0 # Uptime in seconds
 DRIVE_ALL_READ_FAILURE_LOGGED=false
 DRIVE_WAS_READABLE=false       # At least one drive gave a reading since the start
 DRIVE_CHECKS_WITHOUT_READING=0 # Consecutive checks in which no drive gave a reading
@@ -828,6 +829,15 @@ log_calculation() {
     fi
 }
 
+# Seconds since the boot. A clock that jumps back must not stop the drive checks.
+read_uptime() {
+    local uptime
+    if ! read -r uptime _ 2>/dev/null <"$UPTIME_FILE"; then
+        uptime=$SECONDS
+    fi
+    UPTIME_NOW=${uptime%%.*}
+}
+
 json_number() {
     local json="$1"
     local field="$2"
@@ -963,7 +973,8 @@ detect_drive_temperature() {
 
     if [[ "$device_found" = true ]]; then
         DRIVE_TEMP_AVAILABLE=true
-        DRIVE_LAST_CHECK=$(date +%s)
+        read_uptime
+        DRIVE_LAST_CHECK=$UPTIME_NOW
     fi
 
     if ((hottest_index >= 0)); then
@@ -977,7 +988,6 @@ detect_drive_temperature() {
 }
 
 update_drive_temperature() {
-    local now
     local index
     local drive_read_ok=false
     local hottest_index=-1
@@ -985,11 +995,11 @@ update_drive_temperature() {
     local any_read_ok=false
 
     [[ "$DRIVE_TEMP_AVAILABLE" = true ]] || return
-    now=$(date +%s)
-    if ((now - DRIVE_LAST_CHECK < DRIVE_CHECK_INTERVAL)); then
+    read_uptime
+    if ((UPTIME_NOW - DRIVE_LAST_CHECK < DRIVE_CHECK_INTERVAL)); then
         return
     fi
-    DRIVE_LAST_CHECK=$now
+    DRIVE_LAST_CHECK=$UPTIME_NOW
     DRIVE_READ_FAILURES=0
 
     for index in "${!DRIVE_DEVICES[@]}"; do

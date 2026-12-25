@@ -38,6 +38,8 @@ setup_sandbox() {
     export FAN_CONTROL_VERSION_FILE="$SANDBOX/VERSION"
     export FAN_CONTROL_DRIVE_DEV_DIR="$SANDBOX/drives"
     export FAN_CONTROL_STATUS_FILE="$SANDBOX/status"
+    export FAN_CONTROL_READ_DIR="$SANDBOX/read"
+    unset FAN_CONTROL_UPTIME_FILE # Only use_stepped_clock replaces the uptime
 
     mkdir -p "$FAN_CONTROL_DRIVE_DEV_DIR"
 
@@ -139,7 +141,7 @@ STUB
 
 # Replace the clock and the loop sleep, so that a test controls each loop and
 # each drive check. Call after setup_sandbox and before start_daemon.
-# One loop adds CHECK_INTERVAL to the clock. With DRIVE_CHECK_INTERVAL=15, each
+# One loop adds CHECK_INTERVAL to the clock and to the uptime. With DRIVE_CHECK_INTERVAL=15, each
 # loop after the first one does one drive check.
 use_stepped_clock() {
     local real_date_path
@@ -148,6 +150,8 @@ use_stepped_clock() {
     real_sleep_path=$(PATH="${PATH#"$SANDBOX/bin:"}" command -v sleep)
 
     echo 1000000 >"$SANDBOX/clock"
+    echo "5000.00 0.00" >"$SANDBOX/uptime"
+    export FAN_CONTROL_UPTIME_FILE="$SANDBOX/uptime"
     echo 0 >"$SANDBOX/steps"
     : >"$SANDBOX/ticks"
     cat >>"$SANDBOX/config" <<'CONFIG'
@@ -171,6 +175,8 @@ if [[ "\$1" == "2" ]]; then
     exec "$real_sleep_path" 0.05
 fi
 echo \$((\$(cat "$SANDBOX/clock") + \$1)) >"$SANDBOX/clock"
+read -r uptime _ <"$SANDBOX/uptime"
+echo "\$((\${uptime%%.*} + \$1)).00 0.00" >"$SANDBOX/uptime"
 echo tick >>"$SANDBOX/ticks"
 while [[ -d "$SANDBOX" && ! -e "$SANDBOX/free_run" ]] &&
     ((\$(wc -l <"$SANDBOX/ticks") > \$(cat "$SANDBOX/steps"))); do
