@@ -557,6 +557,7 @@ DRIVE_TEMP_AVAILABLE=false
 DRIVE_DEVICES=()
 DRIVE_METHODS=()
 DRIVE_READ_FAILURE_LOGGED=()
+DRIVE_LAST_GOOD_TEMPS=() # Empty for a drive that never gave a reading since the start
 DRIVE_TEMP=0
 DRIVE_WARNING_TEMP="unknown"
 DRIVE_PWM_FLOOR=0
@@ -859,8 +860,10 @@ detect_drive_temperature() {
         DRIVE_DEVICES+=("$device")
         DRIVE_METHODS+=("$method")
         DRIVE_READ_FAILURE_LOGGED+=(false)
+        DRIVE_LAST_GOOD_TEMPS+=("")
         index=$((${#DRIVE_DEVICES[@]} - 1))
         if [[ "$drive_read_ok" = true ]]; then
+            DRIVE_LAST_GOOD_TEMPS[index]=$DRIVE_READ_TEMP
             warning_temp_display="not reported"
             if [[ "$DRIVE_WARNING_TEMP" =~ ^[0-9]+$ ]]; then
                 warning_temp_display="${DRIVE_WARNING_TEMP}°C"
@@ -897,6 +900,7 @@ update_drive_temperature() {
     local index
     local drive_read_ok=false
     local hottest_index=-1
+    local last_good_temp
 
     [[ "$DRIVE_TEMP_AVAILABLE" = true ]] || return
     now=$(date +%s)
@@ -924,16 +928,29 @@ update_drive_temperature() {
                 logger -t fan-control "DRIVE: ${DRIVE_DEVICES[$index]} read recovered"
             fi
             DRIVE_READ_FAILURE_LOGGED[index]=false
+            DRIVE_LAST_GOOD_TEMPS[index]=$DRIVE_READ_TEMP
+        fi
+        last_good_temp=${DRIVE_LAST_GOOD_TEMPS[$index]}
 
-            if ((hottest_index < 0 || DRIVE_READ_TEMP > DRIVE_TEMP)); then
-                hottest_index=$index
-                DRIVE_TEMP=$DRIVE_READ_TEMP
+        # A failed read says nothing about the heat of the drive, so its last good
+        # temperature counts until the device node is gone.
+        if [[ "$drive_read_ok" = false ]]; then
+            if [[ -z "$last_good_temp" || ! -e "${DRIVE_DEVICES[$index]}" ]]; then
+                if [[ "${DRIVE_READ_FAILURE_LOGGED[$index]}" = false ]]; then
+                    logger -t fan-control "DRIVE: ${DRIVE_DEVICES[$index]} read failed; excluding it from floor"
+                    DRIVE_READ_FAILURE_LOGGED[index]=true
+                fi
+                continue
             fi
-        else
             if [[ "${DRIVE_READ_FAILURE_LOGGED[$index]}" = false ]]; then
-                logger -t fan-control "DRIVE: ${DRIVE_DEVICES[$index]} read failed; excluding it from floor"
+                logger -t fan-control "DRIVE: ${DRIVE_DEVICES[$index]} read failed; keeping its last good temperature ${last_good_temp}°C"
                 DRIVE_READ_FAILURE_LOGGED[index]=true
             fi
+        fi
+
+        if ((hottest_index < 0 || last_good_temp > DRIVE_TEMP)); then
+            hottest_index=$index
+            DRIVE_TEMP=$last_good_temp
         fi
     done
 

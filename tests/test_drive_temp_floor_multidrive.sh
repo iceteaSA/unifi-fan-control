@@ -87,8 +87,8 @@ echo "  ✓ Scenario ${scenario}: hottest drive changes between polls"
 stop_daemon
 cleanup_sandbox
 
-# ── Scenario 3: one failed read leaves other drives controlling the floor ────
-# Break caught: one unreadable drive must not clear a floor still supported by peers.
+# ── Scenario 3: one failed read does not lower the floor to the other drives ─
+# Break caught: an unreadable hot drive must keep its last good temperature.
 scenario=$((scenario + 1))
 setup_sandbox
 echo "45" >"$SANDBOX/cputemp"
@@ -104,8 +104,9 @@ prepare_drive_polling
 start_daemon
 wait_for_file_value "$SANDBOX/hwmon/hwmon0/pwm1" "255" 10 || fail "initial hot drive did not establish MAX_PWM floor"
 touch "$SANDBOX/smartctl_fail_sda"
-wait_for_file_value "$SANDBOX/hwmon/hwmon0/pwm1" "214" 20 || fail "remaining drives did not maintain the floor"
-assert_contains "$(cat "$SANDBOX/syslog")" "sda read failed; excluding it from floor" "failed drive should be logged once: "
+wait_for_log "sda read failed; keeping its last good temperature 70°C" 20 || fail "failed drive was not logged"
+/bin/sleep 1
+assert_eq "$(get_pwm)" "255" "one failed read must keep the floor of the hottest drive: "
 rm "$SANDBOX/smartctl_fail_sda"
 wait_for_log "DRIVE: .*sda read recovered" 20 || fail "recovered drive was not logged"
 
@@ -114,7 +115,7 @@ echo "  ✓ Scenario ${scenario}: partial drive failure preserves the floor"
 stop_daemon
 cleanup_sandbox
 
-# ── Scenario 4: all failed reads clear the floor without a CPU-style failsafe ─
+# ── Scenario 4: all failed reads keep the floor ──────────────────────────────
 scenario=$((scenario + 1))
 setup_sandbox
 echo "45" >"$SANDBOX/cputemp"
@@ -129,10 +130,11 @@ wait_for_file_value "$SANDBOX/hwmon/hwmon0/pwm1" "255" 10 || fail "hot drives di
 for device in sda sdb sdc sdd; do
     touch "$SANDBOX/smartctl_fail_${device}"
 done
-wait_for_file_value "$SANDBOX/hwmon/hwmon0/pwm1" "0" 20 || fail "all unreadable drives did not clear the floor"
-assert_eq "$(get_pwm)" "0" "all unreadable drive reads must not force MAX_PWM: "
+wait_for_log "sdd read failed" 20 || fail "failed drives were not logged"
+/bin/sleep 1
+assert_eq "$(get_pwm)" "255" "all unreadable drives must keep the floor: "
 
-echo "  ✓ Scenario ${scenario}: all failed drives clear the floor without MAX_PWM"
+echo "  ✓ Scenario ${scenario}: all failed drives keep the floor"
 
 stop_daemon
 cleanup_sandbox
