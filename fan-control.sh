@@ -361,6 +361,12 @@ READ_POLLS_LEFT=0            # Jobs that start together use one common limit
 SENSOR_OUTPUT=""             # Output of the last finished job
 exec {READER_WAIT_FD}<> <(:) # Never has data, so that a read from it is a short wait
 
+# Send a signal to the process group of a job. The subshell is necessary: the kill
+# builtin loses memory at each call for a group, which adds up over months.
+signal_reader_group() {
+    (kill "$1" -- "-$2") 2>/dev/null
+}
+
 # Start the job for a sensor. While an old job of the sensor lives, no second one
 # starts, or stuck jobs would fill the process table.
 start_sensor_read() {
@@ -368,7 +374,7 @@ start_sensor_read() {
     local old_pid=${READER_PIDS[$sensor]:-}
     shift
 
-    if [[ -n "$old_pid" ]] && kill -0 -- "-$old_pid" 2>/dev/null; then
+    if [[ -n "$old_pid" ]] && signal_reader_group -0 "$old_pid"; then
         return 1
     fi
     [[ -d "$READ_DIR" ]] || mkdir -p "$READ_DIR" 2>/dev/null
@@ -394,7 +400,7 @@ finish_sensor_read() {
     while kill -0 "$pid" 2>/dev/null; do
         if ((READ_POLLS_LEFT <= 0)); then
             disown "$pid" 2>/dev/null
-            kill -KILL -- "-$pid" 2>/dev/null
+            signal_reader_group -KILL "$pid"
             return 1
         fi
         read -r -t 0.05 -u "$READER_WAIT_FD" _
@@ -403,8 +409,8 @@ finish_sensor_read() {
     wait "$pid" 2>/dev/null || exit_status=$?
     # A child of the tool can remain, and it would block the next read. The number
     # of an empty group is forgotten, because a different process can get it.
-    if kill -0 -- "-$pid" 2>/dev/null; then
-        kill -KILL -- "-$pid" 2>/dev/null
+    if signal_reader_group -0 "$pid"; then
+        signal_reader_group -KILL "$pid"
     else
         READER_PIDS[$sensor]=""
     fi
@@ -629,7 +635,7 @@ cleanup() {
     local pid
     write_safe_speed "${FAN_PWM_DEVICES[@]}" "${KNOWN_PWM_DEVICES[@]}"
     for pid in "${READER_PIDS[@]}"; do
-        [[ -n "$pid" ]] && kill -KILL -- "-$pid" 2>/dev/null
+        [[ -n "$pid" ]] && signal_reader_group -KILL "$pid"
     done
     rm -f "$PID_FILE" 2>/dev/null
 }
