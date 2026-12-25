@@ -600,6 +600,7 @@ DRIVE_ALL_READ_FAILURE_LOGGED=false
 DRIVE_WAS_READABLE=false       # At least one drive gave a reading since the start
 DRIVE_CHECKS_WITHOUT_READING=0 # Consecutive checks in which no drive gave a reading
 DRIVE_FAILSAFE_CHECKS=3
+MIN_VALID_TEMP=5 # A lower reading (°C) is a broken sensor: such sensors answer 0
 LOG_TEMP_CHANGE_THRESHOLD=2
 LAST_LOGGED_RAW_TEMP=""
 LAST_LOGGED_SMOOTHED_TEMP=""
@@ -625,7 +626,10 @@ atomic_write_file() {
 }
 
 # Initialize smoothed temp from state file or raw temp
-raw_temp=$(run_with_time_limit ubnt-systool cputemp | awk '{print int($1)}' || echo 50)
+raw_temp=$(run_with_time_limit ubnt-systool cputemp | awk '{print int($1)}')
+if ! [[ "$raw_temp" =~ ^[0-9]+$ ]] || ((10#$raw_temp < MIN_VALID_TEMP)); then
+    raw_temp=50
+fi
 if [[ -f "$TEMP_STATE_FILE" ]]; then
     saved_temp=$(cat "$TEMP_STATE_FILE" 2>/dev/null)
     # Validate saved temperature is a number and within reasonable range
@@ -681,7 +685,8 @@ get_smoothed_temp() {
     local raw_temp
 
     # Check if we got valid output
-    if [[ -z "$raw_temp_output" ]] || ! [[ "$raw_temp_output" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    if ! [[ "$raw_temp_output" =~ ^[0-9]+(\.[0-9]+)?$ ]] ||
+        ((10#${raw_temp_output%%.*} < MIN_VALID_TEMP)); then
         TEMP_READ_FAILURES=$((TEMP_READ_FAILURES + 1))
         logger -t fan-control "ERROR: Failed to read temperature (attempt $TEMP_READ_FAILURES)"
         # Use last known temperature — fail-safe decision is in update_fan_state
@@ -813,7 +818,7 @@ read_nvme_temperature() {
 
     # nvme-cli reports SMART temperatures in Kelvin; smartctl uses Celsius.
     DRIVE_READ_TEMP=$((raw_temp - 273))
-    ((DRIVE_READ_TEMP >= 0 && DRIVE_READ_TEMP <= 120)) || return 1
+    ((DRIVE_READ_TEMP >= MIN_VALID_TEMP && DRIVE_READ_TEMP <= 120)) || return 1
 
     controller=$(run_with_time_limit nvme id-ctrl -o json "$device" 2>/dev/null || true)
     warning_temp=$(json_number "$controller" "wctemp")
@@ -841,7 +846,7 @@ read_smartctl_temperature() {
     (((exit_status & 3) == 0)) || return 1
     raw_temp=$(json_number "$smart_log" "current")
     [[ "$raw_temp" =~ ^[0-9]+$ ]] || return 1
-    ((raw_temp >= 0 && raw_temp <= 120)) || return 1
+    ((raw_temp >= MIN_VALID_TEMP && raw_temp <= 120)) || return 1
 
     DRIVE_READ_TEMP=$raw_temp
     warning_temp=$(json_object_number "$smart_log" "nvme_composite_temperature_threshold" "warning")
