@@ -371,10 +371,11 @@ fi
 # the output. The loop never waits for the end of a job or of its output, because a
 # process that is stuck in the kernel does not react to signals.
 declare -A READER_PIDS=()
-READ_LIMIT_POLLS=200         # 10 seconds at 0.05 seconds for each poll
-READ_POLLS_LEFT=0            # Jobs that start together use one common limit
-SENSOR_OUTPUT=""             # Output of the last finished job
-exec {READER_WAIT_FD}<> <(:) # Never has data, so that a read from it is a short wait
+# The short wait is an external sleep. The builtin `read -t` starts no process, but it
+# can lose its time limit when a job ends at the same moment, and then it never returns.
+READ_LIMIT_POLLS=200 # 10 seconds at 0.05 seconds for each poll
+READ_POLLS_LEFT=0    # Jobs that start together use one common limit
+SENSOR_OUTPUT=""     # Output of the last finished job
 
 # Send a signal to the process group of a job. The subshell is necessary: the kill
 # builtin loses memory at each call for a group, which adds up over months.
@@ -421,7 +422,7 @@ finish_sensor_read() {
             rm -f "$READ_DIR/$sensor" 2>/dev/null
             return 1
         fi
-        read -r -t 0.05 -u "$READER_WAIT_FD" _
+        sleep 0.05
         READ_POLLS_LEFT=$((READ_POLLS_LEFT - 1))
     done
     wait "$pid" 2>/dev/null || exit_status=$?
@@ -975,7 +976,7 @@ retry_drive_with_smartctl() {
     READ_POLLS_LEFT=$READ_LIMIT_POLLS
     # A killed job needs a moment to end, and no second job starts before that.
     while ((polls > 0)) && [[ -n "$pid" ]] && signal_reader_group -0 "$pid"; do
-        read -r -t 0.05 -u "$READER_WAIT_FD" _
+        sleep 0.05
         polls=$((polls - 1))
     done
     start_drive_read "$device" "smartctl" && finish_drive_read "$device" "smartctl"
