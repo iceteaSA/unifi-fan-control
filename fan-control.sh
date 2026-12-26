@@ -794,7 +794,10 @@ DRIVE_DEVICES=()
 DRIVE_METHODS=()
 DRIVE_READ_FAILURE_LOGGED=()
 DRIVE_LAST_GOOD_TEMPS=() # Empty for a drive that never gave a reading since the start
-DRIVE_FAILED_CHECKS=()   # Consecutive failed checks of each drive that was readable
+DRIVE_FAILED_CHECKS=()   # Consecutive failed checks of each drive that was readable or is gone
+DRIVE_INODES=()          # Inode of each device node, empty until it is known
+DRIVE_GONE_CHECKS=()     # Consecutive checks without the device node
+DRIVE_GONE_LIMIT=10      # A drive that is gone for this many checks leaves the list
 DRIVE_READ_FAILURES=0    # The highest value in DRIVE_FAILED_CHECKS
 DRIVE_TEMP=0
 DRIVE_WARNING_TEMP="unknown"
@@ -1161,10 +1164,68 @@ calculate_drive_pwm_floor() {
     fi
 }
 
+# Set the state of a drive that gave no reading yet.
+reset_drive() {
+    local index=$1
+
+    DRIVE_METHODS[index]="smartctl"
+    if [[ "${DRIVE_DEVICES[$index]}" == "$DRIVE_DEV_DIR"/nvme?n? ]]; then
+        DRIVE_METHODS[index]="nvme"
+    fi
+    DRIVE_READ_FAILURE_LOGGED[index]=false
+    DRIVE_LAST_GOOD_TEMPS[index]=""
+    DRIVE_FAILED_CHECKS[index]=0
+    DRIVE_INODES[index]=""
+}
+
+# Forget the old drive when its device node is gone or is a new one, because a
+# different drive can get the same name.
+check_drive_nodes() {
+    local index
+    local device
+    local inode
+    local nodes=()
+    local -A inodes=()
+
+    for device in "${DRIVE_DEVICES[@]}"; do
+        [[ -e "$device" ]] && nodes+=("$device")
+    done
+    if ((${#nodes[@]} > 0)); then
+        while read -r inode device; do
+            inodes[$device]=$inode
+        done < <(stat -c '%i %n' "${nodes[@]}" 2>/dev/null)
+    fi
+
+    for index in "${!DRIVE_DEVICES[@]}"; do
+        device=${DRIVE_DEVICES[$index]}
+        if [[ ! -e "$device" ]]; then
+            ((DRIVE_GONE_CHECKS[index] == 0)) && reset_drive "$index"
+            DRIVE_GONE_CHECKS[index]=$((DRIVE_GONE_CHECKS[index] + 1))
+            if ((DRIVE_GONE_CHECKS[index] >= DRIVE_GONE_LIMIT)); then
+                logger -t fan-control "DRIVE: ${device} is gone for ${DRIVE_GONE_LIMIT} checks; removing it from the list"
+                unset "DRIVE_DEVICES[$index]" "DRIVE_METHODS[$index]" "DRIVE_READ_FAILURE_LOGGED[$index]" \
+                    "DRIVE_LAST_GOOD_TEMPS[$index]" "DRIVE_FAILED_CHECKS[$index]" \
+                    "DRIVE_INODES[$index]" "DRIVE_GONE_CHECKS[$index]"
+            fi
+            continue
+        fi
+
+        # An inode that is not known says nothing about the drive.
+        inode=${inodes[$device]:-}
+        if [[ -n "$inode" && -n "${DRIVE_INODES[$index]}" && "$inode" != "${DRIVE_INODES[$index]}" ]]; then
+            reset_drive "$index"
+        fi
+        DRIVE_GONE_CHECKS[index]=0
+        [[ -n "$inode" ]] && DRIVE_INODES[index]=$inode
+    done
+}
+
 # Find new device nodes. Disks can come later than the daemon after a power cut.
 detect_drives() {
     local device
     local known
+    local indexes
+    local index
 
     for device in "$DRIVE_DEV_DIR"/nvme?n? "$DRIVE_DEV_DIR"/sd?; do
         [[ -e "$device" ]] || continue
@@ -1172,14 +1233,10 @@ detect_drives() {
             [[ "$known" == "$device" ]] && continue 2
         done
         DRIVE_DEVICES+=("$device")
-        if [[ "$device" == "$DRIVE_DEV_DIR"/nvme?n? ]]; then
-            DRIVE_METHODS+=("nvme")
-        else
-            DRIVE_METHODS+=("smartctl")
-        fi
-        DRIVE_READ_FAILURE_LOGGED+=(false)
-        DRIVE_LAST_GOOD_TEMPS+=("")
-        DRIVE_FAILED_CHECKS+=(0)
+        indexes=("${!DRIVE_DEVICES[@]}") # Has gaps after a removal
+        index=${indexes[-1]}
+        reset_drive "$index"
+        DRIVE_GONE_CHECKS[index]=0
     done
 }
 
@@ -1192,6 +1249,7 @@ update_drive_temperature() {
     local last_good_temp
     local any_read_ok=false
     local warning_temp_display
+    local previous_floor=$DRIVE_PWM_FLOOR
 
     [[ "$DRIVE_TEMP_ENABLED" != "false" ]] || return
     read_uptime
@@ -1200,8 +1258,10 @@ update_drive_temperature() {
     fi
     DRIVE_LAST_CHECK=$UPTIME_NOW
     detect_drives
-    ((${#DRIVE_DEVICES[@]} > 0)) || return
+    check_drive_nodes
     DRIVE_READ_FAILURES=0
+    # An empty list after a readable drive still needs the fail-safe below.
+    ((${#DRIVE_DEVICES[@]} > 0)) || [[ "$DRIVE_WAS_READABLE" = true ]] || return
 
     # All drives start together, so that hung drives delay the loop by one limit
     # and do not take the time of the good drives.
@@ -1245,7 +1305,8 @@ update_drive_temperature() {
             any_read_ok=true
         fi
         last_good_temp=${DRIVE_LAST_GOOD_TEMPS[$index]}
-        if [[ "$drive_read_ok" = false && -n "$last_good_temp" ]]; then
+        if [[ "$drive_read_ok" = false ]] &&
+            [[ -n "$last_good_temp" || "${DRIVE_GONE_CHECKS[$index]}" -gt 0 ]]; then
             DRIVE_FAILED_CHECKS[index]=$((DRIVE_FAILED_CHECKS[index] + 1))
             if ((DRIVE_FAILED_CHECKS[index] > DRIVE_READ_FAILURES)); then
                 DRIVE_READ_FAILURES=${DRIVE_FAILED_CHECKS[$index]}
@@ -1285,7 +1346,13 @@ update_drive_temperature() {
         DRIVE_FLOOR_DEVICE="${DRIVE_DEVICES[$hottest_index]}"
         calculate_drive_pwm_floor
         DRIVE_ALL_READ_FAILURE_LOGGED=false
-        if [[ "$DRIVE_FLOOR_DEVICE" != "$DRIVE_LAST_FLOOR_DEVICE" || "$DRIVE_TEMP" -ne "$DRIVE_LAST_FLOOR_TEMP" || "$DRIVE_PWM_FLOOR" -ne "$DRIVE_LAST_FLOOR_PWM" ]]; then
+        if [[ "$any_read_ok" = false ]] &&
+            ((DRIVE_CHECKS_WITHOUT_READING < DRIVE_FAILSAFE_CHECKS && DRIVE_PWM_FLOOR < previous_floor)); then
+            # The drive that needed this floor is gone, and it can still be hot. The
+            # old temperatures of the other drives do not prove the opposite.
+            DRIVE_PWM_FLOOR=$previous_floor
+            DRIVE_FLOOR_DEVICE=""
+        elif [[ "$DRIVE_FLOOR_DEVICE" != "$DRIVE_LAST_FLOOR_DEVICE" || "$DRIVE_TEMP" -ne "$DRIVE_LAST_FLOOR_TEMP" || "$DRIVE_PWM_FLOOR" -ne "$DRIVE_LAST_FLOOR_PWM" ]]; then
             logger -t fan-control "DRIVE: ${DRIVE_FLOOR_DEVICE} drives floor | Temp=${DRIVE_TEMP}°C | Floor=${DRIVE_PWM_FLOOR}pwm"
             DRIVE_LAST_FLOOR_DEVICE=$DRIVE_FLOOR_DEVICE
             DRIVE_LAST_FLOOR_TEMP=$DRIVE_TEMP
