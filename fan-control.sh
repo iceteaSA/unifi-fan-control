@@ -815,6 +815,7 @@ LAST_LOGGED_SMOOTHED_TEMP=""
 LAST_LOGGED_RAW_SMOOTH_DELTA=""
 LAST_LOGGED_CALC_TEMP=""
 LAST_LOGGED_DEADBAND_TEMP=""
+LAST_LOGGED_TAPER_MINS=""
 
 # Function to safely write to a file using atomic operations
 atomic_write_file() {
@@ -1531,7 +1532,10 @@ update_fan_state() {
                     set_fan_speed 0
                 else
                     local remaining=$((TAPER_DURATION - (now - TAPER_START)))
-                    logger -t fan-control "TAPER: Remaining $((remaining / 60))m | Current: ${avg_temp}°C"
+                    if [[ "$((remaining / 60))" != "$LAST_LOGGED_TAPER_MINS" ]]; then
+                        logger -t fan-control "TAPER: Remaining $((remaining / 60))m | Current: ${avg_temp}°C"
+                        LAST_LOGGED_TAPER_MINS=$((remaining / 60))
+                    fi
                     set_fan_speed "$MIN_PWM"
                 fi
                 ;;
@@ -1541,6 +1545,7 @@ update_fan_state() {
                     state_transition="ACTIVE→TAPER (${avg_temp}°C ≤ ${MIN_TEMP}°C)"
                     CURRENT_STATE=$STATE_TAPER
                     TAPER_START=$now
+                    LAST_LOGGED_TAPER_MINS=""
                     set_fan_speed "$MIN_PWM"
                 else
                     local temp_delta=$((avg_temp - LAST_AVG_TEMP))
