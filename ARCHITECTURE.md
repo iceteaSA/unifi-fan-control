@@ -97,6 +97,6 @@ The unit permits 10,000 lines each day. After that, systemd drops the lines unti
 
 ## Tests
 
-The tests run without a device and without root. `tests/lib/harness.sh` makes a temporary folder with a copy of the hardware files, and small scripts that replace `ubnt-systool`, `nvme`, `smartctl`, `logger` and `sleep`. The `FAN_CONTROL_*` variables point the daemon to that folder.
+The tests run without a device and without root. `tests/lib/harness.sh` makes a temporary folder with a copy of the hardware files. Small scripts in that folder replace `ubnt-systool`, `nvme`, `smartctl`, `logger` and `sleep`. The `FAN_CONTROL_*` variables point the daemon to that folder.
 
 A test cannot show how a real fan or a real driver reacts. Thus each release that changes the control of the fans runs on a device first.
