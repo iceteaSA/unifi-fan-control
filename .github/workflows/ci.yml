@@ -66,6 +66,7 @@ jobs:
     name: test (${{ matrix.target }})
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      # The MQTT tests (#49) start a local mosquitto broker.
       - name: Test in official Bash image
         if: matrix.image != 'native'
         run: |
@@ -73,12 +74,12 @@ jobs:
             -v "$GITHUB_WORKSPACE:/workspace" \
             -w /workspace \
             "${{ matrix.image }}" \
-            sh -ec 'apk add --no-cache mawk; mawk -W version; bash --version | head -n 1; bash tests/run-tests.sh'
+            sh -ec 'apk add --no-cache mawk mosquitto; mawk -W version; bash --version | head -n 1; bash tests/run-tests.sh'
       - name: Test on native runner with mawk
         if: matrix.image == 'native'
         run: |
           sudo apt-get update
-          sudo apt-get install -y mawk
+          sudo apt-get install -y mawk mosquitto
           sudo update-alternatives --set awk /usr/bin/mawk
           mawk -W version
           bash --version | head -n 1
