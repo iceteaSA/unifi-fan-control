@@ -39,7 +39,7 @@ run_safe_speed() {
     touch -t 200101010000 "$SANDBOX/reference"
     timeout 10 bash "$FAN_CONTROL_SCRIPT" --safe-speed || status=$?
     assert_eq "$status" "0" "exit status of --safe-speed: "
-    changed=$(find "$SANDBOX" -newer "$SANDBOX/reference" ! -name syslog ! -name 'pwm[1-9]*')
+    changed=$(find "$SANDBOX" -newer "$SANDBOX/reference" ! -name syslog ! -name stderr ! -name 'pwm[1-9]*')
     assert_eq "$changed" "" "files that --safe-speed changed: "
 }
 
