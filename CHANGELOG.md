@@ -5,6 +5,13 @@ All notable changes to the UCG Max Fan Control project will be documented in thi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.4](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.3...v1.2.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* set manual mode before each fan speed write ([#58](https://github.com/iceteaSA/unifi-fan-control/issues/58)) ([cb7c8d6](https://github.com/iceteaSA/unifi-fan-control/commit/cb7c8d6eee5052b611d3bf13b7ce606a9d2044c8)), closes [#56](https://github.com/iceteaSA/unifi-fan-control/issues/56)
+
 ## [1.2.3](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.2...v1.2.3) (2026-12-25)
 
 
