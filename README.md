@@ -168,6 +168,13 @@ systemctl restart fan-control.service
 - **TAPER → ACTIVE**: Temperature rises significantly above activation threshold (67°C, with 2°C buffer)
 - **EMERGENCY → ACTIVE**: Temperature drops significantly below critical level (80°C, with 5°C hysteresis)
 
+### When to change `TAPER_MINS`
+
+After the device cools down, the fan runs at minimum speed for this number of minutes. Then it stops. The protection does not use this timer: with each value, the fan starts again at 65°C.
+
+- **The device stays below 60°C with the fan off:** use a lower value, for example `TAPER_MINS=5`.
+- **The device becomes warm again quickly:** keep the default. A low value makes the fan stop and start more frequently. From the log of one UNVR, we calculated 14 fan starts each day with `90` and 88 with `5`.
+
 ## Monitoring & Logging
 Key operational signals:
 ```log
