@@ -194,13 +194,19 @@ begin
 touch "$FAN_CONTROL_DRIVE_DEV_DIR/sda"
 start_daemon
 run_loops 3
+assert_log_count "sda read failed; excluding it from floor" 1 "a drive without a sensor"
 rm "$FAN_CONTROL_DRIVE_DEV_DIR/sda"
-run_loops 9
-assert_status "floor=0 .* drive_failures=9$" "a gone drive without a sensor is visible"
-run_loops 8
-assert_log_count "sda is gone for 10 checks" 1 "a drive without a sensor"
+for _ in 1 2 3 4; do
+    run_loops 1
+    assert_status "floor=0 .* drive_failures=0$" "a gone drive that never gave a reading"
+done
+touch "$FAN_CONTROL_DRIVE_DEV_DIR/sda"
+run_loops 1
+assert_log_count "sda read failed; excluding it from floor" 2 "the old entry was removed"
+rm "$FAN_CONTROL_DRIVE_DEV_DIR/sda"
+run_loops 12
+assert_log_count "is gone for" 0 "a drive that never gave a reading"
 assert_eq "$(get_pwm)" "0" "a device that never had a readable drive: "
-assert_status "floor=0 .* drive_failures=0$" "an empty list"
 finish "A device without a readable drive does not go to the safe speed"
 
 # ── One process for all drives ──────────────────────────────────────────────

@@ -794,7 +794,7 @@ DRIVE_DEVICES=()
 DRIVE_METHODS=()
 DRIVE_READ_FAILURE_LOGGED=()
 DRIVE_LAST_GOOD_TEMPS=() # Empty for a drive that never gave a reading since the start
-DRIVE_FAILED_CHECKS=()   # Consecutive failed checks of each drive that was readable or is gone
+DRIVE_FAILED_CHECKS=()   # Consecutive failed checks of each drive that was readable
 DRIVE_INODES=()          # Inode of each device node, empty until it is known
 DRIVE_GONE_CHECKS=()     # Consecutive checks without the device node
 DRIVE_GONE_LIMIT=10      # A drive that is gone for this many checks leaves the list
@@ -1178,6 +1178,14 @@ reset_drive() {
     DRIVE_INODES[index]=""
 }
 
+remove_drive() {
+    local index=$1
+
+    unset "DRIVE_DEVICES[$index]" "DRIVE_METHODS[$index]" "DRIVE_READ_FAILURE_LOGGED[$index]" \
+        "DRIVE_LAST_GOOD_TEMPS[$index]" "DRIVE_FAILED_CHECKS[$index]" \
+        "DRIVE_INODES[$index]" "DRIVE_GONE_CHECKS[$index]"
+}
+
 # Forget the old drive when its device node is gone or is a new one, because a
 # different drive can get the same name.
 check_drive_nodes() {
@@ -1199,13 +1207,18 @@ check_drive_nodes() {
     for index in "${!DRIVE_DEVICES[@]}"; do
         device=${DRIVE_DEVICES[$index]}
         if [[ ! -e "$device" ]]; then
-            ((DRIVE_GONE_CHECKS[index] == 0)) && reset_drive "$index"
+            if ((DRIVE_GONE_CHECKS[index] == 0)); then
+                # A device that never gave a reading, such as a USB stick, is no loss.
+                if [[ -z "${DRIVE_LAST_GOOD_TEMPS[$index]}" ]]; then
+                    remove_drive "$index"
+                    continue
+                fi
+                reset_drive "$index"
+            fi
             DRIVE_GONE_CHECKS[index]=$((DRIVE_GONE_CHECKS[index] + 1))
             if ((DRIVE_GONE_CHECKS[index] >= DRIVE_GONE_LIMIT)); then
                 logger -t fan-control "DRIVE: ${device} is gone for ${DRIVE_GONE_LIMIT} checks; removing it from the list"
-                unset "DRIVE_DEVICES[$index]" "DRIVE_METHODS[$index]" "DRIVE_READ_FAILURE_LOGGED[$index]" \
-                    "DRIVE_LAST_GOOD_TEMPS[$index]" "DRIVE_FAILED_CHECKS[$index]" \
-                    "DRIVE_INODES[$index]" "DRIVE_GONE_CHECKS[$index]"
+                remove_drive "$index"
             fi
             continue
         fi
