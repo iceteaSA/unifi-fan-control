@@ -5,6 +5,25 @@ All notable changes to the UCG Max Fan Control project will be documented in thi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.5](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.4...v1.2.5) (2026-12-26)
+
+
+### Bug Fixes
+
+* a failed calculation can no longer hide a hot CPU ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+* a failed CPU sensor no longer fills the daily log ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+* a high ALPHA can no longer hide a hot CPU ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+* a long cool-down no longer fills the daily log ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+* control the fans when the lock file does not open ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+* forget a drive that is gone or replaced ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+* give full cooling at once when the device is too hot ([#60](https://github.com/iceteaSA/unifi-fan-control/issues/60)) ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+* keep a second copy of the daemon away from the fans ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+* keep a working installation when an update stops halfway ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+* keep the saved temperature in memory, not on flash storage ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+* leave the fans at the safe speed after a stop at any moment ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+* set the safe fan speed when the daemon dies without cleanup ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+* turn the fans at once after a start on a warm device ([b164396](https://github.com/iceteaSA/unifi-fan-control/commit/b164396d8081ab0ff598043da3d932ff4944b63f))
+
 ## [1.2.4](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.3...v1.2.4) (2026-12-26)
 
 
