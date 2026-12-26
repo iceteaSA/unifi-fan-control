@@ -467,28 +467,40 @@ fi
 # the output. The loop never waits for the end of a job or of its output, because a
 # process that is stuck in the kernel does not react to signals.
 declare -A READER_PIDS=()
-READ_LIMIT_POLLS=200         # 10 seconds at 0.05 seconds for each poll
-READ_POLLS_LEFT=0            # Jobs that start together use one common limit
-SENSOR_OUTPUT=""             # Output of the last finished job
-exec {READER_WAIT_FD}<> <(:) # Never has data, so that a read from it is a short wait
-READER_WAITING=false
-STOP_STATUS=0 # Exit status after INT or TERM
+READ_LIMIT_POLLS=200 # 10 seconds at 0.05 seconds for each poll
+READ_POLLS_LEFT=0    # Jobs that start together use one common limit
+SENSOR_OUTPUT=""     # Output of the last finished job
+STOP_STATUS=0        # Exit status after INT or TERM
+SLEEPING=false       # The main loop waits, and an exit is safe at each moment
 
-# One short wait for a reader job. A signal that came during the read exits here.
-wait_for_reader() {
-    READER_WAITING=true
-    read -r -t 0.05 -u "$READER_WAIT_FD" _
-    READER_WAITING=false
-    ((STOP_STATUS == 0)) || exit "$STOP_STATUS"
+# The exit out of a trap can leave a bash command in the middle, for example a $(...).
+# Bash can then crash in the EXIT trap, before the safe speed is written. So a signal
+# only sets the status, and the daemon exits at the next exit_if_stopped.
+stop_daemon() {
+    STOP_STATUS=$1
+    [[ "$SLEEPING" != true ]] || exit_if_stopped
 }
 
-# An exit from inside `read -t` leaves its time limit active. Bash then crashes at the
-# next $(...) of the EXIT trap, before the safe speed is written. So a signal during
-# that read only sets the status, and a second signal must not end the cleanup.
-stop_daemon() {
-    trap '' INT TERM
-    STOP_STATUS=$1
-    [[ "$READER_WAITING" == true ]] || exit "$STOP_STATUS"
+exit_if_stopped() {
+    ((STOP_STATUS == 0)) && return
+    SLEEPING=false # A second signal must not end the cleanup
+    exit "$STOP_STATUS"
+}
+
+# One wait for a reader job, longer when the job is slow, to start few processes. Do not
+# use `read -t` here: a signal can make it crash the EXIT trap or block it for ever.
+wait_for_reader() {
+    local polls=10
+    local duration=0.5
+
+    case $((READ_LIMIT_POLLS - READ_POLLS_LEFT)) in
+        0) polls=1 duration=0.05 ;;
+        [12]) polls=2 duration=0.1 ;;
+        [3-6]) polls=4 duration=0.2 ;;
+    esac
+    /bin/sleep "$duration"
+    READ_POLLS_LEFT=$((READ_POLLS_LEFT - polls))
+    exit_if_stopped
 }
 
 # Send a signal to the process group of a job. The subshell is necessary: the kill
@@ -537,7 +549,6 @@ finish_sensor_read() {
             return 1
         fi
         wait_for_reader
-        READ_POLLS_LEFT=$((READ_POLLS_LEFT - 1))
     done
     wait "$pid" 2>/dev/null || exit_status=$?
     # A child of the tool can remain, and it would block the next read. The number
@@ -1141,14 +1152,13 @@ finish_drive_read() {
 retry_drive_with_smartctl() {
     local device=$1
     local pid=${READER_PIDS[${device##*/}]}
-    local polls=20
 
     READ_POLLS_LEFT=$READ_LIMIT_POLLS
     # A killed job needs a moment to end, and no second job starts before that.
-    while ((polls > 0)) && [[ -n "$pid" ]] && signal_reader_group -0 "$pid"; do
+    while ((READ_LIMIT_POLLS - READ_POLLS_LEFT < 20)) && [[ -n "$pid" ]] && signal_reader_group -0 "$pid"; do
         wait_for_reader
-        polls=$((polls - 1))
     done
+    READ_POLLS_LEFT=$READ_LIMIT_POLLS
     start_drive_read "$device" "smartctl" && finish_drive_read "$device" "smartctl"
 }
 
@@ -1544,6 +1554,8 @@ set_fan_speed() {
                     optimal=$((optimal + adaptive_rate))
                 fi
 
+                # systemd also stops the running cat, so the value can be wrong.
+                exit_if_stopped
                 if [[ -n "$adjustment" ]]; then
                     # Ensure optimal PWM stays within valid range
                     optimal=$((optimal > MAX_PWM ? MAX_PWM : optimal))
@@ -1749,14 +1761,20 @@ write_status_line() {
     local pwm=$LAST_PWM
     local cpu="none"
     local drive="none"
+    local now
+    local state
 
+    # One $(...) for each command: bash 5.2 can crash when a signal arrives between two
+    # of them in the same command.
+    now=$(date +%s)
+    state=$(get_state_name "$CURRENT_STATE")
     [[ "$version" == "unknown" ]] && version="none"
     ((pwm < 0)) && pwm="none"
     [[ "$CPU_WAS_READABLE" == true ]] && cpu=$SMOOTHED_TEMP
     [[ -n "$DRIVE_FLOOR_DEVICE" ]] && drive=$DRIVE_TEMP
 
     {
-        echo "time=$(date +%s) version=${version} state=$(get_state_name "$CURRENT_STATE") pwm=${pwm} cpu=${cpu} drive=${drive} floor=${DRIVE_PWM_FLOOR} cpu_failures=${TEMP_READ_FAILURES} drive_failures=${DRIVE_READ_FAILURES}" >"${STATUS_FILE}.tmp" &&
+        echo "time=${now} version=${version} state=${state} pwm=${pwm} cpu=${cpu} drive=${drive} floor=${DRIVE_PWM_FLOOR} cpu_failures=${TEMP_READ_FAILURES} drive_failures=${DRIVE_READ_FAILURES}" >"${STATUS_FILE}.tmp" &&
             mv -f "${STATUS_FILE}.tmp" "$STATUS_FILE"
     } 2>/dev/null
 }
@@ -1795,5 +1813,10 @@ while true; do
         logger -t fan-control "STATUS: State=${state_name} | PWM=${LAST_PWM} | Temp=${current_temp}°C"
     }
 
+    # In this order, a signal before the sleep cannot wait for the end of the sleep.
+    SLEEPING=true
+    exit_if_stopped
     sleep "$CHECK_INTERVAL"
+    SLEEPING=false
+    exit_if_stopped
 done

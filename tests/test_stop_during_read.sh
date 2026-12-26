@@ -1,7 +1,8 @@
 #!/bin/bash
 ###############################################################################
-# A stop at each moment of the timed read in the reader wait: the daemon must
-# still write the safe speed. Bash crashed in the EXIT trap after such a stop.
+# A stop at each moment of the loop, also with a second signal during the cleanup:
+# the daemon must still write the safe speed. Bash crashed in the EXIT trap after a
+# stop during a timed read.
 ###############################################################################
 set -euo pipefail
 
@@ -12,27 +13,19 @@ trap teardown_sandbox EXIT
 
 PWM_FILE=""
 
-# Bash loads this file before the daemon. It makes the timed read one second long and
-# sends the signal at an exact moment of it, one time. The bash stubs load it too, but
-# they do not use this read.
-write_read_hook() {
-    cat >"$SANDBOX/read_hook" <<'HOOK'
+# Bash loads this file before the daemon. An old form of the reader wait used a timed
+# read. It gets one second here, so that the signal always comes inside of it.
+write_hook() {
+    cat >"$SANDBOX/hook" <<'HOOK'
 read() {
-    if [[ "$*" != "-r -t 0.05 "* || ! -e "$SANDBOX/armed" || "$STOP_MOMENT" == outside ]]; then
+    if [[ "$*" == "-r -t 0.05 "* ]]; then
+        builtin read -r -t 1 -u "$READER_WAIT_FD" _
+    else
         builtin read "$@"
-        return
     fi
-    rm "$SANDBOX/armed"
-    : >"$SANDBOX/stopping"
-    case "$STOP_MOMENT" in
-        before) kill -s "$STOP_SIGNAL" $$ ;;
-        during) (/bin/sleep 0.2 && kill -s "$STOP_SIGNAL" $$) & ;;
-    esac
-    builtin read -r -t 1 -u "$READER_WAIT_FD" _
-    [[ "$STOP_MOMENT" != after ]] || kill -s "$STOP_SIGNAL" $$
 }
 sleep() {
-    if [[ -e "$SANDBOX/armed" && "$STOP_MOMENT" == outside ]]; then
+    if [[ -e "$SANDBOX/armed" && "$STOP_MOMENT" == sleep ]]; then
         rm "$SANDBOX/armed"
         : >"$SANDBOX/stopping"
         kill -s "$STOP_SIGNAL" $$
@@ -41,6 +34,30 @@ sleep() {
     command sleep "$@"
 }
 HOOK
+}
+
+# Replace a tool by a stub that sends the signal to the daemon, one time.
+write_signal_stub() {
+    local tool="$1"
+    local moment="$2"
+    local pause="$3"
+    local pause_after="$4"
+    local real_tool
+    real_tool=$(command -v "$tool")
+    [[ "$real_tool" != "$SANDBOX/bin/"* ]] || mv "$real_tool" "$SANDBOX/real_$tool"
+    [[ ! -e "$SANDBOX/real_$tool" ]] || real_tool="$SANDBOX/real_$tool"
+    cat >"$SANDBOX/bin/$tool" <<STUB
+#!/bin/sh
+if [ -e "$SANDBOX/armed" ] && [ "\$STOP_MOMENT" = "$moment" ]; then
+    rm "$SANDBOX/armed"
+    /bin/sleep "$pause"
+    : >"$SANDBOX/stopping"
+    kill -s "\$STOP_SIGNAL" "\$(cat "$FAN_CONTROL_PID_FILE")"
+    /bin/sleep "$pause_after"
+fi
+exec "$real_tool" "\$@"
+STUB
+    chmod +x "$SANDBOX/bin/$tool"
 }
 
 # The cleanup reads the PWM mode with cat. This cat ends after the time limit of the
@@ -65,29 +82,31 @@ assert_stop() {
     local status=0
     local polls
     export STOP_SIGNAL="$2" STOP_MOMENT="$3" SECOND_SIGNAL="$4"
-    local name="$STOP_SIGNAL $STOP_MOMENT the read, second signal '$SECOND_SIGNAL'"
+    local name="$STOP_SIGNAL at the moment $STOP_MOMENT, second signal '$SECOND_SIGNAL'"
 
     setup_sandbox
     PWM_FILE="$SANDBOX/hwmon/hwmon0/pwm1"
     echo "45" >"$SANDBOX/cputemp"
     echo 1 >"${PWM_FILE}_enable"
-    write_read_hook
+    write_hook
+    write_signal_stub ubnt-systool reader 0.2 30
+    write_signal_stub mv status 0 0
     write_slow_cat
 
     # A background job without job control ignores INT, and no trap can change that.
     set -m
-    BASH_ENV="$SANDBOX/read_hook" start_daemon 2>"$SANDBOX/stderr"
+    BASH_ENV="$SANDBOX/hook" start_daemon 2>"$SANDBOX/stderr"
     set +m
     wait_for_log "START:" 10
     echo 2 >"${PWM_FILE}_enable"
     : >"$SANDBOX/armed"
-    for ((polls = 0; polls < 200; polls++)); do
+    for ((polls = 0; polls < 80; polls++)); do
         kill -0 "$DAEMON_PID" 2>/dev/null || break
         /bin/sleep 0.1
     done
-    if ((polls == 200)); then
+    if ((polls == 80)); then
         kill -KILL "$DAEMON_PID"
-        fail "$name: the daemon did not stop in 20s"
+        fail "$name: the daemon did not stop in 8s"
     fi
     wait "$DAEMON_PID" 2>/dev/null || status=$?
     DAEMON_PID=""
@@ -102,11 +121,19 @@ assert_stop() {
     echo "  ✓ $name"
 }
 
-assert_stop 143 TERM during ""
-assert_stop 130 INT during ""
-assert_stop 143 TERM before ""
-assert_stop 143 TERM after ""
-assert_stop 143 TERM outside ""
-assert_stop 143 TERM during TERM
-assert_stop 143 TERM after TERM
-assert_stop 143 TERM after INT
+# reader: the daemon waits for a hung reader. status: the loop writes the status line.
+# sleep: the loop did its last check and starts its sleep.
+for moment in reader status sleep; do
+    assert_stop 143 TERM "$moment" ""
+    assert_stop 143 TERM "$moment" TERM
+done
+# Bash ignores an INT while it waits for a command that ends normally, so this is the
+# one moment at which the result of an INT is certain.
+# No program can trap an INT that was ignored at its start, as in a background job.
+ignored=$(awk '/^SigIgn:/ { print $2 }' /proc/$$/status)
+if ((0x$ignored & 2)); then
+    echo "  - INT is ignored in this shell, so its case did not run"
+else
+    assert_stop 130 INT sleep ""
+fi
+assert_stop 143 TERM status INT
