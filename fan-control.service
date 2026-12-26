@@ -8,6 +8,8 @@ Type=simple
 User=root
 WorkingDirectory=/data/fan-control
 ExecStart=/data/fan-control/fan-control.sh
+# A crash or a SIGKILL skips the cleanup of the daemon and can leave the fans off
+ExecStopPost=/data/fan-control/fan-control.sh --safe-speed
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true

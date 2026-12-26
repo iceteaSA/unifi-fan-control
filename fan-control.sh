@@ -5,6 +5,11 @@
 
 umask 077
 
+if (($# > 0)) && [[ "$*" != "--safe-speed" ]]; then
+    echo "Usage: ${0##*/} [--safe-speed]" >&2
+    exit 2
+fi
+
 ###[ CONFIGURATION ]###########################################################
 CONFIG_FILE="${FAN_CONTROL_CONFIG_FILE:-/data/fan-control/config}"
 HWMON_BASE="${FAN_CONTROL_HWMON_BASE:-/sys/class/hwmon}"
@@ -38,25 +43,6 @@ DEFAULT_DRIVE_MIN_TEMP=50
 DEFAULT_DRIVE_MAX_TEMP=70
 DEFAULT_DRIVE_CHECK_INTERVAL=60
 
-###[ INSTANCE LOCK ]############################################################
-# FD held for the daemon's lifetime. flock is the authoritative guard; stale PID
-# ps-checks can false-positive on PID reuse. The lock comes before each write to a
-# file and before the EXIT trap, because the other instance controls the fans.
-# Open the lock FD WITHOUT truncating (>>) so a running instance's PID isn't clobbered
-lock_error=""
-if { exec 200>>"$PID_FILE"; } 2>/dev/null; then
-    lock_status=0
-    flock -n 200 2>/dev/null || lock_status=$?
-    if ((lock_status == 1)); then
-        logger -t fan-control "ALERT: Another instance already holds the lock (PID $(cat "$PID_FILE" 2>/dev/null))"
-        exit 1
-    fi
-    ((lock_status == 0)) || lock_error="flock gave status ${lock_status}"
-    echo $$ 2>/dev/null >"$PID_FILE"
-else
-    lock_error="${PID_FILE} did not open"
-fi
-
 ###[ SAFE SPEED ]###############################################################
 # Fan speed when the need for cooling is not known: the middle of the PWM range
 SAFE_PWM=$(((DEFAULT_MIN_PWM + DEFAULT_MAX_PWM) / 2))
@@ -83,10 +69,9 @@ write_safe_speed() {
     done
 }
 
-# A failed start leaves no daemon to cool the device, and a restart can fail for
-# the same cause. Until detect_pwm_devices has a result, this function selects
-# the channels by the same rules as the detection.
-cleanup_failed_start() {
+# Without a result of detect_pwm_devices, this function selects the channels by the
+# same rules as the detection.
+find_safe_speed_channels() {
     local class_files=()
     local pwm_file
 
@@ -95,14 +80,96 @@ cleanup_failed_start() {
     done
 
     if [[ "${FAN_PWM_AUTODETECT:-}" == "false" ]]; then
-        write_safe_speed "$FAN_PWM_DEVICE"
+        SAFE_SPEED_CHANNELS=("$FAN_PWM_DEVICE")
     elif ((${#class_files[@]} > 0)); then
-        write_safe_speed "${class_files[@]}"
+        SAFE_SPEED_CHANNELS=("${class_files[@]}")
     else
-        write_safe_speed "$HWMON_BASE"/hwmon*/device/pwm[1-9]
+        SAFE_SPEED_CHANNELS=()
+        for pwm_file in "$HWMON_BASE"/hwmon*/device/pwm[1-9]; do
+            SAFE_SPEED_CHANNELS+=("$pwm_file")
+        done
     fi
+}
+
+# A failed start leaves no daemon to cool the device, and a restart can fail for
+# the same cause.
+cleanup_failed_start() {
+    find_safe_speed_channels
+    write_safe_speed "${SAFE_SPEED_CHANNELS[@]}"
     rm -f "$PID_FILE" 2>/dev/null
 }
+
+is_pwm_value() {
+    [[ "$1" =~ ^[0-9]{1,3}$ ]] && ((10#$1 <= 255))
+}
+
+# The unit runs this after each end of the daemon, because a crash or a SIGKILL skips
+# the EXIT trap. The files of the daemon stay as they are.
+run_safe_speed_command() {
+    local pwm_file
+    local old_state
+    local lock_status=0
+    local report=""
+
+    # The lock is free again at once, or it could stop a daemon that starts now.
+    if [[ -e "$PID_FILE" ]] && { exec 200<"$PID_FILE"; } 2>/dev/null; then
+        flock -n 200 2>/dev/null || lock_status=$?
+        exec 200<&-
+        ((lock_status != 1)) || return # The other instance controls the fans
+    fi
+
+    # shellcheck source=/dev/null
+    source "$CONFIG_FILE" 2>/dev/null
+    is_pwm_value "${MIN_PWM:-}" || MIN_PWM=$DEFAULT_MIN_PWM
+    if ! is_pwm_value "${MAX_PWM:-}" || ((10#$MAX_PWM < 10#$MIN_PWM)); then
+        MAX_PWM=$DEFAULT_MAX_PWM
+    fi
+    SAFE_PWM=$(((10#$MIN_PWM + 10#$MAX_PWM) / 2))
+    FAN_PWM_DEVICE=${FAN_PWM_DEVICE:-$DEFAULT_FAN_PWM_DEVICE}
+
+    find_safe_speed_channels
+    for pwm_file in "${SAFE_SPEED_CHANNELS[@]}"; do
+        [[ -e "$pwm_file" ]] || continue
+        # A driver can round the value, so compare what it gives before and after.
+        old_state=$(cat "$pwm_file" "${pwm_file}_enable" 2>/dev/null)
+        if [[ -e "${pwm_file}_enable" && "$(cat "${pwm_file}_enable" 2>/dev/null)" != "1" ]]; then
+            echo 1 2>/dev/null >"${pwm_file}_enable"
+        fi
+        if ! echo "$SAFE_PWM" 2>/dev/null >"$pwm_file"; then
+            report+=" ${pwm_file} (write failed)"
+        elif [[ "$(cat "$pwm_file" "${pwm_file}_enable" 2>/dev/null)" != "$old_state" ]]; then
+            report+=" ${pwm_file} (was ${old_state%%$'\n'*}pwm)"
+        fi
+    done
+    if [[ -n "$report" ]]; then
+        logger -t fan-control "SET: Safe speed ${SAFE_PWM}pwm after the end of the daemon:${report}"
+    fi
+}
+
+if (($# > 0)); then
+    run_safe_speed_command
+    exit 0
+fi
+
+###[ INSTANCE LOCK ]############################################################
+# FD held for the daemon's lifetime. flock is the authoritative guard; stale PID
+# ps-checks can false-positive on PID reuse. The lock comes before each write to a
+# file and before the EXIT trap, because the other instance controls the fans.
+# Open the lock FD WITHOUT truncating (>>) so a running instance's PID isn't clobbered
+lock_error=""
+if { exec 200>>"$PID_FILE"; } 2>/dev/null; then
+    lock_status=0
+    flock -n 200 2>/dev/null || lock_status=$?
+    if ((lock_status == 1)); then
+        logger -t fan-control "ALERT: Another instance already holds the lock (PID $(cat "$PID_FILE" 2>/dev/null))"
+        exit 1
+    fi
+    ((lock_status == 0)) || lock_error="flock gave status ${lock_status}"
+    echo $$ 2>/dev/null >"$PID_FILE"
+else
+    lock_error="${PID_FILE} did not open"
+fi
+
 trap cleanup_failed_start EXIT
 
 # Two instances are a smaller risk than a hot device without a daemon.
