@@ -470,6 +470,25 @@ READ_LIMIT_POLLS=200         # 10 seconds at 0.05 seconds for each poll
 READ_POLLS_LEFT=0            # Jobs that start together use one common limit
 SENSOR_OUTPUT=""             # Output of the last finished job
 exec {READER_WAIT_FD}<> <(:) # Never has data, so that a read from it is a short wait
+READER_WAITING=false
+STOP_STATUS=0 # Exit status after INT or TERM
+
+# One short wait for a reader job. A signal that came during the read exits here.
+wait_for_reader() {
+    READER_WAITING=true
+    read -r -t 0.05 -u "$READER_WAIT_FD" _
+    READER_WAITING=false
+    ((STOP_STATUS == 0)) || exit "$STOP_STATUS"
+}
+
+# An exit from inside `read -t` leaves its time limit active. Bash then crashes at the
+# next $(...) of the EXIT trap, before the safe speed is written. So a signal during
+# that read only sets the status, and a second signal must not end the cleanup.
+stop_daemon() {
+    trap '' INT TERM
+    STOP_STATUS=$1
+    [[ "$READER_WAITING" == true ]] || exit "$STOP_STATUS"
+}
 
 # Send a signal to the process group of a job. The subshell is necessary: the kill
 # builtin loses memory at each call for a group, which adds up over months.
@@ -516,7 +535,7 @@ finish_sensor_read() {
             rm -f "$READ_DIR/$sensor" 2>/dev/null
             return 1
         fi
-        read -r -t 0.05 -u "$READER_WAIT_FD" _
+        wait_for_reader
         READ_POLLS_LEFT=$((READ_POLLS_LEFT - 1))
     done
     wait "$pid" 2>/dev/null || exit_status=$?
@@ -764,8 +783,8 @@ cleanup() {
     rm -f "$PID_FILE" 2>/dev/null
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'stop_daemon 130' INT
+trap 'stop_daemon 143' TERM
 
 ###[ CORE FUNCTIONALITY ]######################################################
 # State definitions
@@ -1125,7 +1144,7 @@ retry_drive_with_smartctl() {
     READ_POLLS_LEFT=$READ_LIMIT_POLLS
     # A killed job needs a moment to end, and no second job starts before that.
     while ((polls > 0)) && [[ -n "$pid" ]] && signal_reader_group -0 "$pid"; do
-        read -r -t 0.05 -u "$READER_WAIT_FD" _
+        wait_for_reader
         polls=$((polls - 1))
     done
     start_drive_read "$device" "smartctl" && finish_drive_read "$device" "smartctl"
