@@ -1710,6 +1710,7 @@ update_fan_state() {
 
 # Read and validate optimal PWM value
 OPTIMAL_PWM=$(cat "$OPTIMAL_PWM_FILE" 2>/dev/null || echo "$MIN_PWM")
+exit_if_stopped # systemd also stops the cat, so the value can be empty
 if ! [[ "$OPTIMAL_PWM" =~ ^[0-9]+$ ]] || ((OPTIMAL_PWM < MIN_PWM || OPTIMAL_PWM > MAX_PWM)); then
     logger -t fan-control "WARNING: Invalid optimal PWM value: ${OPTIMAL_PWM}, using MIN_PWM"
     OPTIMAL_PWM=$MIN_PWM

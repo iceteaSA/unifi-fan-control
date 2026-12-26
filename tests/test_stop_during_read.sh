@@ -137,3 +137,29 @@ else
     assert_stop 130 INT sleep ""
 fi
 assert_stop 143 TERM status INT
+
+# systemd stops the cat too, so the learned speed is empty at that moment. The daemon
+# must not take that for a bad value and write the default to the file.
+setup_sandbox
+echo "45" >"$SANDBOX/cputemp"
+echo "120" >"$FAN_CONTROL_OPTIMAL_PWM_FILE"
+real_cat=$(command -v cat)
+cat >"$SANDBOX/bin/cat" <<STUB
+#!/usr/bin/env bash
+if [[ "\$*" == "$FAN_CONTROL_OPTIMAL_PWM_FILE" && ! -e "$SANDBOX/stopping" ]]; then
+    : >"$SANDBOX/stopping"
+    kill -TERM "\$("$real_cat" "$FAN_CONTROL_PID_FILE")" "\$PPID" \$\$
+    /bin/sleep 5
+fi
+exec "$real_cat" "\$@"
+STUB
+chmod +x "$SANDBOX/bin/cat"
+start_daemon
+status=0
+wait "$DAEMON_PID" 2>/dev/null || status=$?
+DAEMON_PID=""
+[[ -e "$SANDBOX/stopping" ]] || fail "the daemon did not read the learned speed"
+assert_eq "$status" "143" "stop while the start reads the learned speed, exit status: "
+assert_eq "$("$real_cat" "$FAN_CONTROL_OPTIMAL_PWM_FILE")" "120" "learned speed after that stop: "
+assert_eq "$("$real_cat" "$SANDBOX/hwmon/hwmon0/pwm1")" "173" "safe speed after that stop: "
+echo "  ✓ A stop during the start keeps the learned speed"
