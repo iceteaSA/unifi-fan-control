@@ -1484,6 +1484,11 @@ if ((SMOOTHED_TEMP >= FAN_ACTIVATION_TEMP)); then
     logger -t fan-control "COLDSTART: Initial temp ${SMOOTHED_TEMP}°C ≥ ${FAN_ACTIVATION_TEMP}°C"
     CURRENT_STATE=$STATE_ACTIVE
     set_fan_speed "$OPTIMAL_PWM"
+elif ((SMOOTHED_TEMP > MIN_TEMP)); then
+    # The fans can have turned before a restart, and ACTIVE continues above MIN_TEMP.
+    logger -t fan-control "COLDSTART: Initial temp ${SMOOTHED_TEMP}°C > ${MIN_TEMP}°C - Fans on"
+    CURRENT_STATE=$STATE_ACTIVE
+    set_fan_speed "$OPTIMAL_PWM"
 else
     logger -t fan-control "COLDSTART: Initial temp ${SMOOTHED_TEMP}°C - Fans off"
     set_fan_speed 0
