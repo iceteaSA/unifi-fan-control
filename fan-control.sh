@@ -780,6 +780,7 @@ TAPER_START=0        # Timestamp when taper mode started
 LAST_PWM=-1          # Last PWM value set
 WANTED_PWM=-1        # Last PWM value decided, also when a channel refused it
 SMOOTHED_TEMP=50     # Current smoothed temperature
+SMOOTHED_EXACT=""    # The same value with its fraction, empty before the first calculation
 LAST_ADJUSTMENT=0    # Timestamp of last PWM optimization
 LAST_AVG_TEMP=0      # Previous temperature (for deadband calculations)
 TEMP_READ_FAILURES=0 # Track consecutive temperature reading failures
@@ -909,14 +910,27 @@ get_smoothed_temp() {
     # Calculate new smoothed temperature using exponential smoothing formula:
     # smoothed_temp = (α × previous_smooth + (100 - α) × raw_temp) / 100
     # where α (ALPHA) controls how much weight to give to previous vs. new readings
-    # Use awk for floating-point arithmetic to prevent drift from integer rounding
-    SMOOTHED_TEMP=$(awk "BEGIN { printf \"%.0f\", ($ALPHA * $SMOOTHED_TEMP + (100 - $ALPHA) * $raw_temp) / 100 }")
+    # Use awk for floating-point arithmetic. The fraction must stay between the loops,
+    # or a high ALPHA makes each change so small that the rounding removes it.
+    # The C locale keeps the decimal point.
+    local smoothed
+    smoothed=$(LC_ALL=C awk "BEGIN { s = ($ALPHA * ${SMOOTHED_EXACT:-$SMOOTHED_TEMP} + (100 - $ALPHA) * $raw_temp) / 100; printf \"%.6f %.0f\", s, s }")
+    SMOOTHED_EXACT=${smoothed% *}
+    SMOOTHED_TEMP=${smoothed#* }
 
     # Safety check: If raw and smoothed temps differ by more than 20°C, reset smoothed temp
     local temp_diff=$((raw_temp - SMOOTHED_TEMP))
     if ((${temp_diff#-} > 20)); then
         logger -t fan-control "ALERT: Large temp difference detected (${temp_diff}°C) - resetting smoothed temp"
         SMOOTHED_TEMP=$raw_temp
+        SMOOTHED_EXACT=$raw_temp
+    fi
+
+    # The smoothing must not delay an emergency. The smoothed value itself moves, so
+    # that it must fall by HYSTERESIS before the emergency ends.
+    if ((raw_temp >= MAX_TEMP && SMOOTHED_TEMP < MAX_TEMP)); then
+        SMOOTHED_TEMP=$raw_temp
+        SMOOTHED_EXACT=$raw_temp
     fi
 
     # Save smoothed temp to state file (only if it changed significantly)
