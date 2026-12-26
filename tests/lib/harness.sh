@@ -232,8 +232,16 @@ start_daemon() {
     # shellcheck disable=SC2086
     bash "$FAN_CONTROL_SCRIPT" &
     DAEMON_PID=$!
-    # Give the daemon a moment to bootstrap and enter the main loop
+    # Give the daemon a moment to bootstrap and enter the main loop. A busy test host
+    # needs more time, and some tests stop the start before the loop.
     /bin/sleep 0.5
+    local tries
+    for ((tries = 0; tries < 50; tries++)); do
+        if grep -q "STATUS:" "$SANDBOX/syslog" 2>/dev/null || ! daemon_alive; then
+            break
+        fi
+        /bin/sleep 0.1
+    done
 }
 
 stop_daemon() {

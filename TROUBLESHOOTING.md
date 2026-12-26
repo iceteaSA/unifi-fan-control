@@ -47,14 +47,14 @@ journalctl -u fan-control.service -n 50
    find /sys/class/hwmon -name "pwm*"
    ```
 
-3. **Another instance running**:
+3. **Another instance running**: The log says `ALERT: Another instance already holds the lock`. The second copy stops and changes nothing.
    ```bash
-   # Check for existing process
+   # Find the copy that runs
    ps aux | grep fan-control
-
-   # Remove stale PID file if needed
-   sudo rm -f /var/run/fan-control.pid
    ```
+   Do not delete `/var/run/fan-control.pid` while the service runs. The file is the lock, and without it two copies can control the same fans. An old file after a crash is not a problem.
+
+   `WARNING: No instance lock (...), continuing without it` means that the lock file did not open. The fans are under control, but a second copy would not stop. Check if `/var/run` is full or read-only.
 
 4. **Permission issues**:
    ```bash
@@ -158,6 +158,31 @@ sudo systemctl restart fan-control.service
 # Test manual PWM control (1 = manual mode, some drivers refuse or ignore writes in other modes)
 echo 1 | sudo tee /sys/class/hwmon/hwmon0/pwm1_enable
 echo 100 | sudo tee /sys/class/hwmon/hwmon0/pwm1
+```
+
+### The Fan Does Not Follow the Log (UDR7)
+
+**Symptoms**: The log shows a high `PWM` value, but the fan is slow, or `pwm1` has a different value.
+
+The UDR7 has its own fan service, `ufcd`. If it runs at the same time, the two services write different speeds to the same fan. A user saw `pwm1` at 55 while the log said 255. Since v1.2.3, fan-control writes its speed again in each loop, but nobody has tested it together with `ufcd`.
+
+**Check**:
+```bash
+systemctl status ufcd
+cat /sys/class/hwmon/hwmon0/pwm1 /sys/class/hwmon/hwmon0/pwm1_enable
+```
+
+**Solution**:
+```bash
+# Stop ufcd, and keep it off after a restart of the device
+sudo systemctl mask --now ufcd
+sudo systemctl restart fan-control.service
+```
+
+**Before you remove fan-control**, start `ufcd` again. If you do not, nothing controls the fan:
+```bash
+sudo systemctl unmask ufcd
+sudo systemctl start ufcd
 ```
 
 ### Fan Oscillates/Rapid Changes
@@ -288,6 +313,13 @@ journalctl -xe
 
 **Safety behavior**: After 3 consecutive failures, system activates fans as safety measure
 
+| Log line | Meaning |
+|----------|---------|
+| `ERROR: Failed to read temperature (attempt 1)` | A read failed. The first three failures in sequence each give a line. |
+| `ERROR: Temperature reads still fail (attempt 720)` | The sensor continues to fail. This line comes at most once each hour. |
+| `... - no more failure lines for up to 1 hour` | The sensor fails now and then. The log is quiet for the rest of the hour, but the fans still react. |
+| `FIXED: Temperature reads work again (failures: 5)` | The sensor gives good readings again. |
+
 ---
 
 ### Drive Temperature Floor Is Active
@@ -320,6 +352,7 @@ sudo systemctl restart fan-control.service
 |----------|---------|
 | `DRIVE: /dev/sda read failed; keeping its last good temperature 57°C` | The drive was readable before. Its last good temperature still counts for the floor. |
 | `DRIVE: /dev/sda read failed; excluding it from floor` | The drive gave no reading since the start, or its device is gone. It does not count for the floor. |
+| `DRIVE: /dev/sda is gone for 10 checks; removing it from the list` | You removed the drive, or it stopped working completely. If it returns, the script finds it again. |
 | `DRIVE: No drive gave a reading in 3 checks; floor is at least 173pwm` | At least one drive was readable before, and now none is. The fans run at the safe speed or faster until the first good reading. |
 | `DRIVE: All cached drives unreadable; floor disabled` | No drive gave a reading since the start. The CPU curve alone controls the fans. |
 | `DRIVE: /dev/sda read recovered` | The drive gives good readings again. |
@@ -343,6 +376,8 @@ done
 ### Fans Run After the Service Stops
 
 This is correct. A stop or a failed start leaves the fans at the safe speed, the middle between `MIN_PWM` and `MAX_PWM`. Nothing else cools the device while the service does not run. `uninstall.sh` sets the fans to 0.
+
+If the service crashes or the system kills it, systemd runs `fan-control.sh --safe-speed`, which sets the same speed. The log then says `SET: Safe speed 173pwm after the end of the daemon`. You can also run this command by hand while the service is stopped. While the service runs, the command changes nothing.
 
 ---
 ## Configuration Issues
@@ -494,9 +529,9 @@ sudo ./install.sh
 # Check if multiple instances running
 ps aux | grep fan-control.sh
 
-# Kill extra instances
+# Stop the service, then stop each copy that remains
 sudo systemctl stop fan-control.service
-sudo rm -f /var/run/fan-control.pid
+sudo pkill -f '[/]data/fan-control/fan-control.sh'
 sudo systemctl start fan-control.service
 ```
 

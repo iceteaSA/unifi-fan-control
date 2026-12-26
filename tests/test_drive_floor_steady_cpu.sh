@@ -22,7 +22,7 @@ assert_eq "$steady_pwm" "111" "CPU curve at a steady 70°C: "
 
 echo '{"temperature":{"current":57}}' >"$SANDBOX/smartctl_response"
 run_loops 1
-assert_eq "$(get_pwm)" "136" "first ramp step to the drive floor: "
+assert_eq "$(get_pwm)" "148" "drive floor in the first loop: "
 run_loops 3
 assert_eq "$(get_pwm)" "148" "drive floor with a steady CPU: "
 

@@ -142,6 +142,8 @@ The UCG Max Fan Control system is designed with security and safety in mind:
 - `/data/fan-control/` - Configuration and state files
 - `/sys/class/hwmon/` - Hardware control interface
 - `/var/run/` - PID file
+- `/run/fan-control/` - Output of the sensor reads and the last temperature
+- `/run/fan-control.status` - Status line
 - `/etc/systemd/system/` - Service file
 
 **Protections**:

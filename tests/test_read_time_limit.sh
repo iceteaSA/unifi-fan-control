@@ -62,6 +62,18 @@ count_starts() {
     wc -l <"$SANDBOX/starts_$1"
 }
 
+# The log has no line for each failure, but each loop writes the count to the status
+# line. Sets CPU_FAILURES.
+wait_for_cpu_failures() {
+    local try
+    for ((try = 0; try < 100; try++)); do
+        CPU_FAILURES=$(sed -n 's/.* cpu_failures=\([0-9]*\).*/\1/p' "$FAN_CONTROL_STATUS_FILE")
+        ((${CPU_FAILURES:-0} >= $1)) && return
+        /bin/sleep 0.1
+    done
+    fail "the CPU failure count is '${CPU_FAILURES}' after 10s, expected at least $1"
+}
+
 # ── Four hung drives use one common limit, and the CPU control continues ───
 begin
 for device in sda sdb sdc sdd; do
@@ -123,9 +135,9 @@ start_daemon
 touch "$SANDBOX/hang_ubnt-systool"
 wait_for_log "Failed to read temperature (attempt 3)" 30 || fail "a stuck CPU read did not count as failures"
 wait_for_file_value "$SANDBOX/hwmon/hwmon0/pwm1" 255 10
-wait_for_log "Failed to read temperature (attempt 9)" 10
+wait_for_cpu_failures 9
 starts=$(count_starts ubnt-systool)
-wait_for_log "Failed to read temperature (attempt 12)" 10
+wait_for_cpu_failures $((CPU_FAILURES + 3)) # At least 12, from a newer status line
 assert_eq "$(count_starts ubnt-systool)" "$starts" "CPU readers that start beside a stuck reader: "
 builtin kill -KILL "$DAEMON_PID"
 wait "$DAEMON_PID" 2>/dev/null || true
