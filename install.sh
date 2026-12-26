@@ -24,12 +24,34 @@ DESTINATIONS=()
 NEW_FILES=()
 BACKUPS=()
 HAD_ORIGINAL=()
+ROLLBACK_NEEDED=0
 
-cleanup_work_dir() {
+# Each way out of the installer comes here, also a lost connection. A second signal
+# must not stop the rollback, and the terminal can be gone, so ignore both.
+cleanup_install() {
+    trap '' HUP INT TERM PIPE
+    set +e
+    if ((ROLLBACK_NEEDED)); then
+        rollback_install
+        ROLLBACK_NEEDED=0
+    fi
+    rm -f "${NEW_FILES[@]}" "${BACKUPS[@]}"
     rm -rf "$WORK_DIR"
 }
 
-trap cleanup_work_dir EXIT
+# The cleanup runs here and not only in the EXIT trap, because a signal at the start
+# of the EXIT trap would end that trap.
+handle_signal() {
+    trap '' HUP INT TERM PIPE
+    cleanup_install
+    exit "$1"
+}
+
+trap cleanup_install EXIT
+trap 'handle_signal 129' HUP
+trap 'handle_signal 130' INT
+trap 'handle_signal 141' PIPE
+trap 'handle_signal 143' TERM
 
 if [[ -f "$SCRIPT_PATH" ]]; then
     SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
@@ -418,14 +440,6 @@ resolve_latest_release() {
     download_verified_release "v$RESOLVED_VERSION"
 }
 
-cleanup_destination_temps() {
-    local index
-
-    for index in "${!NEW_FILES[@]}"; do
-        rm -f "${NEW_FILES[$index]}" "${BACKUPS[$index]}"
-    done
-}
-
 stage_destination_files() {
     local filename
     local destination
@@ -436,6 +450,10 @@ stage_destination_files() {
     for filename in "${PAYLOAD_FILES[@]}"; do
         destination=$(payload_destination "$filename")
         new_file="${destination}.new.$$"
+        DESTINATIONS+=("$destination")
+        NEW_FILES+=("$new_file")
+        BACKUPS+=("${destination}.rollback.$$")
+        HAD_ORIGINAL+=(0)
         if ! cp "$WORK_DIR/payload/$filename" "$new_file"; then
             return 1
         fi
@@ -447,10 +465,17 @@ stage_destination_files() {
         else
             chmod 0644 "$new_file" || return 1
         fi
-        DESTINATIONS+=("$destination")
-        NEW_FILES+=("$new_file")
-        BACKUPS+=("${destination}.rollback.$$")
-        HAD_ORIGINAL+=(0)
+    done
+}
+
+backup_destination_files() {
+    local index
+
+    for index in "${!DESTINATIONS[@]}"; do
+        if [[ -e "${DESTINATIONS[$index]}" || -L "${DESTINATIONS[$index]}" ]]; then
+            cp -dp "${DESTINATIONS[$index]}" "${BACKUPS[$index]}" || return 1
+            HAD_ORIGINAL[index]=1
+        fi
     done
 }
 
@@ -458,28 +483,21 @@ restore_previous_payload() {
     local index
 
     for ((index = ${#DESTINATIONS[@]} - 1; index >= 0; index--)); do
-        rm -f "${DESTINATIONS[$index]}" "${NEW_FILES[$index]}"
-        if [[ "${HAD_ORIGINAL[$index]}" == 1 ]]; then
-            mv "${BACKUPS[$index]}" "${DESTINATIONS[$index]}" || true
+        if [[ "${HAD_ORIGINAL[$index]}" == 0 ]]; then
+            rm -f "${DESTINATIONS[$index]}"
+        elif ! mv -f "${BACKUPS[$index]}" "${DESTINATIONS[$index]}"; then
+            echo "Error: Could not restore ${DESTINATIONS[$index]}, its old version is ${BACKUPS[$index]}" >&2
+            unset 'BACKUPS[index]' # The cleanup must not delete the only copy
         fi
     done
 }
 
+# A rename in the same folder is one step, so a file is never missing.
 replace_destination_files() {
     local index
 
     for index in "${!DESTINATIONS[@]}"; do
-        if [[ -e "${DESTINATIONS[$index]}" || -L "${DESTINATIONS[$index]}" ]]; then
-            if ! mv "${DESTINATIONS[$index]}" "${BACKUPS[$index]}"; then
-                restore_previous_payload
-                return 1
-            fi
-            HAD_ORIGINAL[index]=1
-        fi
-        if ! mv "${NEW_FILES[$index]}" "${DESTINATIONS[$index]}"; then
-            restore_previous_payload
-            return 1
-        fi
+        mv -f "${NEW_FILES[$index]}" "${DESTINATIONS[$index]}" || return 1
     done
 }
 
@@ -503,17 +521,28 @@ enforce_install_permissions() {
 }
 
 rollback_install() {
-    restore_previous_payload
-    "$SYSTEMCTL" daemon-reload >/dev/null 2>&1 || true
-    if ((SERVICE_WAS_ACTIVE)); then
-        "$SYSTEMCTL" restart fan-control.service >/dev/null 2>&1 || true
+    local index
+
+    if ((SERVICE_WAS_ACTIVE == 0)); then
+        for index in "${!DESTINATIONS[@]}"; do
+            # Without its file, the new service would stay enabled and running.
+            if [[ "${DESTINATIONS[$index]}" == "$SERVICE_FILE" && "${HAD_ORIGINAL[$index]}" == 0 ]]; then
+                "$SYSTEMCTL" disable --now fan-control.service >/dev/null 2>&1
+            fi
+        done
     fi
-    cleanup_destination_temps
+    restore_previous_payload
+    "$SYSTEMCTL" daemon-reload >/dev/null 2>&1
+    # A restart without these files would only stop the service that still runs.
+    if ((SERVICE_WAS_ACTIVE)) && [[ -f "$SERVICE_FILE" && -f "$INSTALL_DIR/fan-control.sh" ]]; then
+        if ! "$SYSTEMCTL" restart fan-control.service >/dev/null 2>&1; then
+            echo "Error: The previous version did not start again, check: systemctl status fan-control.service" >&2
+        fi
+    fi
 }
 
 install_validated_payload() {
     if ! stage_destination_files; then
-        cleanup_destination_temps
         fail "Failed to stage installation files"
     fi
 
@@ -521,49 +550,46 @@ install_validated_payload() {
         SERVICE_WAS_ACTIVE=1
     fi
 
+    if ! backup_destination_files; then
+        fail "Failed to back up the installed files"
+    fi
+
+    ROLLBACK_NEEDED=1
     if ! replace_destination_files; then
-        cleanup_destination_temps
         fail "Failed to replace installation files"
     fi
 
     if ! enforce_install_permissions; then
-        rollback_install
         fail "Failed to enforce installation permissions"
     fi
 
     if ! "$SYSTEMCTL" daemon-reload; then
-        rollback_install
         fail "Failed to reload systemd configuration"
     fi
 
     if ((SERVICE_WAS_ACTIVE)); then
         echo "Service already running - performing hot update"
         if ! "$SYSTEMCTL" restart fan-control.service; then
-            rollback_install
             fail "Failed to restart service"
         fi
     else
         echo "Performing fresh installation"
         if ! "$SYSTEMCTL" enable --now fan-control.service; then
-            rollback_install
             fail "Failed to enable and start service"
         fi
     fi
 
     if [[ "$(cat "$INSTALL_DIR/VERSION")" != "$RESOLVED_VERSION" ]]; then
-        rollback_install
         fail "Installed VERSION readback failed"
     fi
     if ! bash -n "$INSTALL_DIR/fan-control.sh" "$INSTALL_DIR/uninstall.sh"; then
-        rollback_install
         fail "Installed scripts failed syntax readback"
     fi
     if ! "$SYSTEMCTL" is-active --quiet fan-control.service; then
-        rollback_install
         fail "Service did not become active"
     fi
 
-    cleanup_destination_temps
+    ROLLBACK_NEEDED=0
 }
 
 if [[ "$(id -u)" -ne 0 ]]; then

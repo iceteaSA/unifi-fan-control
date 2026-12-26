@@ -39,6 +39,11 @@ fi
 if [[ "${MOCK_SYSTEMCTL_FAIL:-}" == "$1" ]]; then
     exit 1
 fi
+# Only the first restart starts the new version. The second one is the rollback.
+if [[ "$1" == restart && -n "${MOCK_SYSTEMCTL_BREAK_VERSION:-}" ]] && \
+    (($(grep -c '^restart' "$SYSTEMCTL_LOG") == 1)); then
+    echo broken >"$MOCK_SYSTEMCTL_BREAK_VERSION"
+fi
 STUB
 chmod +x "$SANDBOX/bin/systemctl"
 
@@ -441,6 +446,238 @@ assert_file_set() {
     done
 }
 
+# Replace a tool with a stub that runs the real tool and does one action at one call.
+# TOOL_FAIL_MATCH selects the call by its arguments. TOOL_ACTION is "fail" (the tool
+# does nothing), or a signal for the installer that comes after the tool did its work.
+# Each stub also records each moment at which an installed file is missing.
+stub_file_tools() {
+    local tool
+    local real_tool
+
+    for tool in cp mv chmod; do
+        real_tool=$(command -v "$tool")
+        cat >"$SANDBOX/bin/$tool" <<STUB
+#!/usr/bin/env bash
+arguments="$tool \$*"
+status=0
+if [[ "\${TOOL_ACTION:-}" == fail && "\$arguments" == \$TOOL_FAIL_MATCH ]]; then
+    echo "\$arguments" >>"\$TOOL_LOG"
+    exit 1
+fi
+"$real_tool" "\$@" || status=\$?
+for file in \${EXPECTED_FILES:-}; do
+    [[ -e "\$file" ]] || echo "\$file missing after: \$arguments" >>"\$TOOL_LOG.missing"
+done
+if [[ "\${TOOL_ACTION:-fail}" != fail && "\$arguments" == \$TOOL_FAIL_MATCH ]]; then
+    echo "\$arguments" >>"\$TOOL_LOG"
+    for signal in \$TOOL_ACTION; do
+        kill -s "\$signal" "\$PPID"
+    done
+fi
+exit "\$status"
+STUB
+        chmod +x "$SANDBOX/bin/$tool"
+    done
+}
+
+remove_file_tool_stubs() {
+    rm -f "$SANDBOX/bin/cp" "$SANDBOX/bin/mv" "$SANDBOX/bin/chmod"
+}
+
+installed_files() {
+    printf '%s\n' "$INSTALL_DIR/fan-control.sh" "$INSTALL_DIR/uninstall.sh" "$SERVICE_FILE" "$INSTALL_DIR/VERSION"
+}
+
+# Content, mode and name of each file, so that a left temporary file also counts.
+snapshot_files() {
+    local file
+
+    find "$INSTALL_DIR" "$(dirname "$SERVICE_FILE")" -type f | LC_ALL=C sort | while read -r file; do
+        printf '%s %s %s\n' "$file" "$(stat -c%a "$file")" "$(sha256sum <"$file")"
+    done
+}
+
+prepare_update_case() {
+    prepare_case "$1"
+    MOCK_VERSION=1.2.3
+    make_payload_dir "$INSTALLER_DIR" "$MOCK_VERSION"
+    seed_old_install
+    printf 'MIN_TEMP=48\n' >"$INSTALL_DIR/config"
+    chmod 0750 "$INSTALL_DIR/fan-control.sh"
+    chmod 0775 "$INSTALL_DIR/uninstall.sh" # The umask would change this mode in a new file
+    chmod 0640 "$SERVICE_FILE"
+    chmod 0604 "$INSTALL_DIR/VERSION"
+    chmod 0600 "$INSTALL_DIR/config"
+    BEFORE=$(snapshot_files)
+    EXPECTED_FILES=$(installed_files)
+    TOOL_LOG="$CASE_DIR/tool.log"
+    : >"$TOOL_LOG"
+    export TOOL_LOG
+}
+
+# Run an update of an active service that must not succeed.
+assert_update_rolls_back() {
+    local step="$1"
+    local expected_status="$2"
+    local status=0
+    shift 2
+
+    stub_file_tools
+    install_environment MOCK_SYSTEMCTL_ACTIVE=1 EXPECTED_FILES="$EXPECTED_FILES" "$@" >"$CASE_DIR/output" 2>&1 || status=$?
+    remove_file_tool_stubs
+
+    assert_eq "$status" "$expected_status" "$step, exit status: "
+    assert_eq "$(snapshot_files)" "$BEFORE" "$step, files after the rollback: "
+    if [[ -e "$TOOL_LOG.missing" ]]; then
+        fail "$step: $(cat "$TOOL_LOG.missing")"
+    fi
+}
+
+test_failure_at_each_step_restores_the_old_files() {
+    local file
+    local message
+
+    for file in fan-control.sh uninstall.sh fan-control.service VERSION; do
+        prepare_update_case "stage-$file"
+        assert_update_rolls_back "copy of the new $file" 1 TOOL_ACTION=fail TOOL_FAIL_MATCH="cp *$file.new.*"
+        assert_contains "$(cat "$CASE_DIR/output")" "Failed to stage installation files"
+
+        prepare_update_case "backup-$file"
+        assert_update_rolls_back "backup of $file" 1 TOOL_ACTION=fail TOOL_FAIL_MATCH="cp *$file.rollback.*"
+        assert_contains "$(cat "$CASE_DIR/output")" "Failed to back up the installed files"
+        assert_eq "$(cat "$SYSTEMCTL_LOG")" "is-active --quiet fan-control.service" "a failed backup changed the service: "
+
+        prepare_update_case "replace-$file"
+        assert_update_rolls_back "replacement of $file" 1 TOOL_ACTION=fail TOOL_FAIL_MATCH="mv *$file.new.*"
+        assert_contains "$(cat "$CASE_DIR/output")" "Failed to replace installation files"
+        assert_eq "$(tail -n 1 "$SYSTEMCTL_LOG")" "restart fan-control.service" "service after a failed replacement of $file: "
+    done
+
+    prepare_update_case permissions
+    assert_update_rolls_back "permissions" 1 TOOL_ACTION=fail TOOL_FAIL_MATCH="chmod 0700 $INSTALL_DIR"
+    assert_contains "$(cat "$CASE_DIR/output")" "Failed to enforce installation permissions"
+    assert_eq "$(tail -n 1 "$SYSTEMCTL_LOG")" "restart fan-control.service" "service after failed permissions: "
+
+    for file in daemon-reload restart; do
+        message="Failed to reload systemd configuration"
+        [[ "$file" == daemon-reload ]] || message="Failed to restart service"
+        prepare_update_case "systemctl-$file"
+        assert_update_rolls_back "systemctl $file" 1 MOCK_SYSTEMCTL_FAIL="$file"
+        assert_contains "$(cat "$CASE_DIR/output")" "$message"
+        assert_eq "$(tail -n 1 "$SYSTEMCTL_LOG")" "restart fan-control.service" "service after failed $file: "
+    done
+
+    prepare_update_case version-check
+    assert_update_rolls_back "version check" 1 MOCK_SYSTEMCTL_BREAK_VERSION="$INSTALL_DIR/VERSION"
+    assert_contains "$(cat "$CASE_DIR/output")" "Installed VERSION readback failed"
+    assert_eq "$(grep -c '^restart' "$SYSTEMCTL_LOG")" "2" "the old version starts again after the version check: "
+}
+
+test_failed_first_installation_leaves_no_files() {
+    local file
+    local match
+
+    for file in fan-control.sh uninstall.sh fan-control.service VERSION; do
+        for match in "cp *$file.new.*" "mv *$file.new.*"; do
+            prepare_case "first-${match%% *}-$file"
+            MOCK_VERSION=1.2.3
+            make_payload_dir "$INSTALLER_DIR" "$MOCK_VERSION"
+            BEFORE=""
+            EXPECTED_FILES=""
+            export TOOL_LOG="$CASE_DIR/tool.log"
+            assert_update_rolls_back "first installation, $match" 1 MOCK_SYSTEMCTL_ACTIVE=0 TOOL_ACTION=fail TOOL_FAIL_MATCH="$match"
+        done
+    done
+
+    prepare_case first-start
+    MOCK_VERSION=1.2.3
+    make_payload_dir "$INSTALLER_DIR" "$MOCK_VERSION"
+    BEFORE=""
+    export TOOL_LOG="$CASE_DIR/tool.log"
+    assert_update_rolls_back "first installation, start" 1 MOCK_SYSTEMCTL_ACTIVE=0
+    assert_contains "$(cat "$CASE_DIR/output")" "Service did not become active"
+    assert_contains "$(cat "$SYSTEMCTL_LOG")" "disable --now fan-control.service" "the new service stays enabled: "
+}
+
+test_signal_during_replacement_rolls_back() {
+    local file
+    local signal
+    local status
+
+    for signal in HUP INT TERM; do
+        case "$signal" in
+            HUP) status=129 ;;
+            INT) status=130 ;;
+            TERM) status=143 ;;
+        esac
+        for file in fan-control.sh uninstall.sh fan-control.service VERSION; do
+            prepare_update_case "signal-$signal-$file"
+            assert_update_rolls_back "$signal after $file" "$status" TOOL_ACTION="$signal" TOOL_FAIL_MATCH="mv *$file.new.*"
+            assert_eq "$(wc -l <"$TOOL_LOG")" "1" "number of signals: "
+            assert_eq "$(tail -n 1 "$SYSTEMCTL_LOG")" "restart fan-control.service" "service after $signal: "
+        done
+        prepare_update_case "signal-$signal-backup"
+        assert_update_rolls_back "$signal after the first backup" "$status" TOOL_ACTION="$signal" TOOL_FAIL_MATCH="cp *fan-control.sh.rollback.*"
+    done
+}
+
+# The match also selects the restore of the file, so that a signal comes in the rollback.
+test_second_signal_does_not_stop_the_rollback() {
+    prepare_update_case second-signal
+    assert_update_rolls_back "signals in the rollback" 129 TOOL_ACTION="HUP TERM" TOOL_FAIL_MATCH="mv *VERSION*"
+    assert_eq "$(wc -l <"$TOOL_LOG")" "2" "number of calls with signals: "
+}
+
+test_signal_after_success_keeps_the_new_version() {
+    local status=0
+
+    prepare_update_case signal-after-success
+    # The first rm of the installer is the cleanup after the last check.
+    cat >"$SANDBOX/bin/rm" <<STUB
+#!/usr/bin/env bash
+if [[ ! -e "$CASE_DIR/signal-sent" ]]; then
+    : >"$CASE_DIR/signal-sent"
+    kill -s TERM "\$PPID"
+fi
+exec $(command -v rm) "\$@"
+STUB
+    chmod +x "$SANDBOX/bin/rm"
+    install_environment MOCK_SYSTEMCTL_ACTIVE=1 >"$CASE_DIR/output" 2>&1 || status=$?
+    "$(PATH="${PATH#"$SANDBOX/bin:"}" command -v rm)" -f "$SANDBOX/bin/rm"
+
+    [[ -e "$CASE_DIR/signal-sent" ]] || fail "no signal was sent"
+    assert_eq "$status" "0" "exit status after the installation: "
+    assert_eq "$(cat "$INSTALL_DIR/VERSION")" "$MOCK_VERSION" "version after a late signal: "
+    assert_eq "$(find "$CASE_DIR/data" "$CASE_DIR/etc" -name '*.new.*' -o -name '*.rollback.*')" "" "temporary files: "
+    assert_eq "$(grep -c '^restart' "$SYSTEMCTL_LOG")" "1" "a late signal restarted the service: "
+}
+
+test_failed_restore_keeps_the_backup() {
+    local backup
+
+    prepare_update_case failed-restore
+    stub_file_tools
+    if install_environment MOCK_SYSTEMCTL_ACTIVE=1 MOCK_SYSTEMCTL_FAIL=daemon-reload \
+        TOOL_ACTION=fail TOOL_FAIL_MATCH="mv *VERSION.rollback.*" >"$CASE_DIR/output" 2>&1; then
+        fail "installer accepted a failed daemon-reload"
+    fi
+    remove_file_tool_stubs
+    backup=$(find "$INSTALL_DIR" -name 'VERSION.rollback.*')
+    assert_eq "$(cat "$backup")" "old version" "the only copy of the old file: "
+    assert_contains "$(cat "$CASE_DIR/output")" "Could not restore .*VERSION"
+}
+
+test_missing_service_file_does_not_stop_a_running_service() {
+    prepare_update_case missing-service-file
+    rm "$SERVICE_FILE"
+    BEFORE=$(snapshot_files)
+    EXPECTED_FILES=""
+    assert_update_rolls_back "missing service file" 1 TOOL_ACTION=fail TOOL_FAIL_MATCH="mv *VERSION.new.*"
+    if grep -Eq '^(restart|stop|disable)' "$SYSTEMCTL_LOG"; then
+        fail "the rollback stopped a service that it cannot start"
+    fi
+}
+
 test_local_payload_wins_without_curl() {
     prepare_case local
     MOCK_VERSION=1.2.3
@@ -793,6 +1030,13 @@ test_restart_failure_restores_prior_payload() {
     assert_eq "$(cat "$INSTALL_DIR/config")" "MIN_TEMP=48" "config changed during rollback: "
 }
 
+test_failure_at_each_step_restores_the_old_files
+test_failed_first_installation_leaves_no_files
+test_signal_during_replacement_rolls_back
+test_second_signal_does_not_stop_the_rollback
+test_signal_after_success_keeps_the_new_version
+test_failed_restore_keeps_the_backup
+test_missing_service_file_does_not_stop_a_running_service
 test_local_payload_wins_without_curl
 test_exact_version_uses_verified_release_urls
 test_piped_installer_ignores_cwd_payload
