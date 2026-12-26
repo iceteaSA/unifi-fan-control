@@ -32,3 +32,20 @@ assert_start 60 "60°C - Fans off" OFF 0
 assert_start 61 "61°C > 60°C - Fans on" ACTIVE 91
 assert_start 64 "64°C > 60°C - Fans on" ACTIVE 91
 assert_start 65 "65°C ≥ 65°C" ACTIVE 91
+
+# ── The second read fails, and the saved value is lower than the first one ──
+setup_sandbox
+use_stepped_clock
+echo "54" >"$FAN_CONTROL_TEMP_STATE_FILE"
+cat >"$SANDBOX/bin/ubnt-systool" <<'STUB'
+#!/usr/bin/env bash
+echo "read" >>"$SANDBOX/cpu_reads"
+(($(wc -l <"$SANDBOX/cpu_reads") == 2)) && exit 1
+echo "63"
+STUB
+start_daemon
+run_loops 2
+assert_contains "$(cat "$SANDBOX/syslog")" "Failed to read temperature (attempt 1)"
+assert_eq "$(grep "COLDSTART:" "$SANDBOX/syslog")" "-t fan-control COLDSTART: Initial temp 63°C > 60°C - Fans on" "start with a lower saved value: "
+assert_eq "$(get_pwm)" "91" "PWM after a start with a lower saved value: "
+echo "  ✓ A lower saved value and a failed read do not keep the fans off"

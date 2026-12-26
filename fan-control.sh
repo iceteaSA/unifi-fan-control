@@ -94,6 +94,7 @@ find_safe_speed_channels() {
 # A failed start leaves no daemon to cool the device, and a restart can fail for
 # the same cause.
 cleanup_failed_start() {
+    trap '' INT TERM # A second signal must not end the cleanup
     find_safe_speed_channels
     write_safe_speed "${SAFE_SPEED_CHANNELS[@]}"
     rm -f "$PID_FILE" 2>/dev/null
@@ -876,7 +877,8 @@ if [[ -f "$TEMP_STATE_FILE" ]]; then
         init_delta=$((saved_temp - raw_temp))
         ((init_delta < 0)) && init_delta=$((-init_delta))
         if ((init_delta < 15)); then
-            SMOOTHED_TEMP=$saved_temp
+            # A lower saved value would keep the fans off on a device that became warm
+            SMOOTHED_TEMP=$((saved_temp > raw_temp ? saved_temp : raw_temp))
             logger -t fan-control "INIT: Loaded saved temp=${SMOOTHED_TEMP}°C | Raw=${raw_temp}°C"
         else
             SMOOTHED_TEMP=$raw_temp

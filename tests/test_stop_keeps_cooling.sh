@@ -114,10 +114,26 @@ finish "a second instance does not lower the fan speed"
 
 # ── A stop during the start ─────────────────────────────────────────────────
 # The start waits in a stub, so that the signal comes at a known step: first
-# before the config exists, then in the PWM probe after the detection.
-for step in config probe; do
+# before the config exists, then in the PWM probe after the detection. The last step
+# is the first one again, with a second signal while the cleanup reads the PWM mode.
+for step in config probe config-twice; do
     begin
-    if [[ "$step" == config ]]; then
+    if [[ "$step" == config-twice ]]; then
+        echo 0 >"$SANDBOX/hwmon/hwmon0/pwm1"
+        echo 2 >"$SANDBOX/hwmon/hwmon0/pwm1_enable"
+        real_cat=$(command -v cat)
+        cat >"$SANDBOX/bin/cat" <<STUB
+#!/usr/bin/env bash
+if [[ "\$*" == *_enable ]]; then
+    kill -TERM "\$("$real_cat" "$FAN_CONTROL_PID_FILE")"
+    touch "$SANDBOX/second_signal"
+    /bin/sleep 0.2
+fi
+exec "$real_cat" "\$@"
+STUB
+        chmod +x "$SANDBOX/bin/cat"
+    fi
+    if [[ "$step" != probe ]]; then
         mv "$SANDBOX/bin/logger" "$SANDBOX/bin/logger.real"
         cat >"$SANDBOX/bin/logger" <<STUB
 #!/usr/bin/env bash
@@ -146,6 +162,7 @@ STUB
     DAEMON_PID=""
     assert_eq "$status" "143" "exit status after TERM in step ${step}: "
     assert_eq "$(get_pwm)" "$SAFE_PWM" "PWM after TERM in step ${step}: "
+    [[ "$step" != config-twice || -e "$SANDBOX/second_signal" ]] || fail "no second signal was sent"
     finish "a stop in the start step ${step} leaves the fan at the safe speed"
 done
 
