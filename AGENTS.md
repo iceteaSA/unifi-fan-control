@@ -26,6 +26,7 @@ The sandboxed suite needs no device or root; it uses `FAN_CONTROL_*` env seams t
 **Match CI's tool versions or the gates lie.** CI pins `shellcheck v0.11.0` and `shfmt v3.13.1` (see `.github/workflows/ci.yml`). Older ShellCheck emits findings 0.11 dropped — an apt-installed runner once failed on SC2002 that a local 0.11 run passed cleanly, so a green local gate meant nothing. Check with `shellcheck --version` before trusting a local pass.
 - Nothing here runs on a dev machine: the script hard-requires `ubnt-systool` (UniFi-only) and writable `/sys/class/hwmon/*/pwm*`. Real testing means deploying to a device and watching `journalctl -u fan-control.service -f`. CONTRIBUTING.md lists the manual test scenarios (cold start, hot start, state transitions, sensor failure).
 - To test a branch on a device: `sudo FAN_CONTROL_BRANCH=<branch> ./install.sh`. Branch installs are unverified; use a release pin for a checksum-verified deployment.
+- Each release needs a description in plain English above the commit list. See "Releases" in CONTRIBUTING.md.
 
 ## Hard-earned constraints (from CONTRIBUTING.md + code)
 
