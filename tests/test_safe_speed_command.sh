@@ -16,11 +16,12 @@ begin() {
     PWM1="$SANDBOX/hwmon/hwmon0/pwm1"
 }
 
-# End the daemon without its trap. Its last sleep holds the lock for a moment;
+# End the daemon with a signal, by default without its trap. Its last sleep holds the lock for a moment;
 # systemd ends such children before it runs ExecStopPost.
 kill_daemon() {
-    kill -KILL "$DAEMON_PID"
-    wait "$DAEMON_PID" 2>/dev/null || true
+    kill -"${1:-KILL}" "$DAEMON_PID"
+    DAEMON_STATUS=0
+    wait "$DAEMON_PID" 2>/dev/null || DAEMON_STATUS=$?
     DAEMON_PID=""
     for ((i = 0; i < 100; i++)); do
         flock -n "$SANDBOX/pid" true && break
@@ -65,6 +66,23 @@ assert_eq "$(get_pwm)" "173" "PWM after the second run: "
 assert_eq "$(cat "$SANDBOX/syslog")" "" "log of the second run: "
 cleanup_sandbox
 echo "  ✓ After SIGKILL, detected channels get the safe speed with one log line"
+
+# ── An abort ────────────────────────────────────────────────────────────────
+# bash runs the EXIT trap for a SIGABRT from outside, but not always when it aborts
+# itself. The test restores what such an abort leaves: the PWM and the PID file.
+begin
+ulimit -c 0
+start_daemon
+wait_for_log "STATUS:" 10
+wait_for_file_value "$PWM1" 0 10
+kill_daemon ABRT
+assert_eq "$DAEMON_STATUS" "134" "exit status of the daemon after SIGABRT: "
+echo 0 >"$PWM1"
+echo 1234 >"$SANDBOX/pid"
+run_safe_speed
+assert_eq "$(get_pwm)" "173" "PWM after an abort: "
+cleanup_sandbox
+echo "  ✓ After an abort that left the fans off, the command sets the safe speed"
 
 # ── A configured channel and configured limits ──────────────────────────────
 begin
