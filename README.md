@@ -32,6 +32,7 @@ consoles and gateways running full UniFi OS.
   - Searches hwmon class directories first (UCG-Max, UNVR)
   - Falls back to raw sysfs device paths when needed (UDM-SE)
   - Identifies active fans by RPM reading and write-tests each channel
+  - Sets each channel to manual mode (`pwmN_enable=1`) before the write test
   - All detected fans receive the same PWM value
 - **Drive Temperature Floor**: Raises PWM for a hot NVMe or SATA drive without changing the CPU curve
 - **Fail-Safe Cooling**: A failure ends with moving air

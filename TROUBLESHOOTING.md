@@ -155,7 +155,8 @@ sudo nano /data/fan-control/config
 # Decrease MIN_TEMP or HYSTERESIS
 sudo systemctl restart fan-control.service
 
-# Test manual PWM control
+# Test manual PWM control (1 = manual mode, some drivers refuse or ignore writes in other modes)
+echo 1 | sudo tee /sys/class/hwmon/hwmon0/pwm1_enable
 echo 100 | sudo tee /sys/class/hwmon/hwmon0/pwm1
 ```
 

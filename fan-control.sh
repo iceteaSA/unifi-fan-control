@@ -39,10 +39,25 @@ DEFAULT_DRIVE_CHECK_INTERVAL=60
 # Fan speed when the need for cooling is not known: the middle of the PWM range
 SAFE_PWM=$(((DEFAULT_MIN_PWM + DEFAULT_MAX_PWM) / 2))
 
+# In the automatic mode, a driver can refuse a PWM write (lm63) or accept it without
+# an effect (adt7475). 1 is the manual mode in every hwmon driver, and the values from
+# 2 up differ between the drivers.
+set_manual_mode() {
+    local enable_file="${1}_enable"
+    local mode
+
+    mode=$(cat "$enable_file" 2>/dev/null) || return
+    if [[ "$mode" != "1" ]] && echo 1 2>/dev/null >"$enable_file"; then
+        logger -t fan-control "DETECT: ${enable_file} was ${mode}, set to 1 (manual mode)"
+    fi
+}
+
 write_safe_speed() {
     local pwm_file
     for pwm_file in "$@"; do
-        [[ -e "$pwm_file" ]] && echo "$SAFE_PWM" 2>/dev/null >"$pwm_file"
+        [[ -e "$pwm_file" ]] || continue
+        set_manual_mode "$pwm_file"
+        echo "$SAFE_PWM" 2>/dev/null >"$pwm_file"
     done
 }
 
@@ -500,6 +515,7 @@ detect_pwm_devices() {
             PWM_DEVICE_STATUS["$pwm_file"]="excluded"
             continue
         fi
+        set_manual_mode "$pwm_file"
         if ! echo "$current_val" >"$pwm_file" 2>/dev/null; then
             if [[ "${PWM_DEVICE_STATUS[$pwm_file]:-}" != "excluded" ]]; then
                 logger -t fan-control "DETECT: ${pwm_file} unavailable, excluding"
@@ -616,6 +632,7 @@ else
         logger -t fan-control "FATAL: PWM device $FAN_PWM_DEVICE not readable"
         exit 1
     }
+    set_manual_mode "$FAN_PWM_DEVICE"
     if ! echo "$_current_val" >"$FAN_PWM_DEVICE" 2>/dev/null; then
         logger -t fan-control "FATAL: PWM device $FAN_PWM_DEVICE not writable"
         exit 1

@@ -90,7 +90,7 @@ shellcheck fan-control.sh install.sh uninstall.sh tests/*.sh tests/lib/*.sh
 shfmt -i 4 -ci -d fan-control.sh install.sh uninstall.sh tests/*.sh tests/lib/*.sh
 ```
 
-The sandboxed suite has 32 tests. CI tests Bash 4.4, 5.1, 5.2, and native Ubuntu under mawk. ShellCheck and shfmt must report zero findings.
+The sandboxed suite has 33 tests. CI tests Bash 4.4, 5.1, 5.2, and native Ubuntu under mawk. ShellCheck and shfmt must report zero findings.
 
 When making changes, test the following scenarios:
 
