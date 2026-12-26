@@ -167,6 +167,11 @@ publishes the four runtime files as a tarball, and uploads `SHA256SUMS`.
 to install a checksum-verified release; `FAN_CONTROL_BRANCH` installs an
 unverified branch.
 
+Release Please lists only the commit messages. After each release, put a
+description in plain English above that list: what changed for the user, what he
+can notice, and how to update. Use no internal terms. `gh release edit vX.Y.Z
+--notes-file <file>` changes the text. v1.2.3 is the example.
+
 ## Getting Help
 
 - Check existing [documentation](README.md)
