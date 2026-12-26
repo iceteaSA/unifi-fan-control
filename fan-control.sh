@@ -488,7 +488,7 @@ exit_if_stopped() {
 }
 
 # One wait for a reader job, longer when the job is slow, to start few processes. Do not
-# use `read -t` here: a signal can make it crash the EXIT trap or block it for ever.
+# use `read -t` here: it can lose its time limit and block for ever, also without a signal.
 wait_for_reader() {
     local polls=10
     local duration=0.5

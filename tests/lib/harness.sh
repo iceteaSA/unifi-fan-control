@@ -171,7 +171,7 @@ STUB
     # The two-second sleep is the PWM probe at startup, not a loop.
     cat >"$SANDBOX/bin/sleep" <<STUB
 #!/usr/bin/env bash
-if [[ "\$1" == "2" ]]; then
+if [[ "\$1" == "2" || "\$1" == "0.05" ]]; then
     exec "$real_sleep_path" 0.05
 fi
 echo \$((\$(cat "$SANDBOX/clock") + \$1)) >"$SANDBOX/clock"
