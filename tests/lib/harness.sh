@@ -336,9 +336,21 @@ fail() {
 }
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
+# Read a PWM file. The daemon writes with `>`, which empties the file first, so a
+# read at that moment gives no text. The real files in /sys do not have this gap.
+read_pwm() {
+    local value="" try
+    for ((try = 0; try < 50; try++)); do
+        value=$(cat "$1" 2>/dev/null || echo "0")
+        [[ -z "$value" ]] || break
+        /bin/sleep 0.02
+    done
+    echo "$value"
+}
+
 # Get the current PWM value from pwm1
 get_pwm() {
-    cat "$SANDBOX/hwmon/hwmon0/pwm1" 2>/dev/null || echo "0"
+    read_pwm "$SANDBOX/hwmon/hwmon0/pwm1"
 }
 
 # Check if the daemon process is still alive

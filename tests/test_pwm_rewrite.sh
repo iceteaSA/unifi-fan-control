@@ -21,7 +21,7 @@ echo 0 >"$SANDBOX/hwmon/hwmon0/pwm1"
 echo 40 >"$SANDBOX/hwmon/hwmon0/pwm2"
 run_loops 1
 assert_eq "$(get_pwm)" "255" "pwm1 one loop after a reset: "
-assert_eq "$(cat "$SANDBOX/hwmon/hwmon0/pwm2")" "255" "pwm2 one loop after a reset: "
+assert_eq "$(read_pwm "$SANDBOX/hwmon/hwmon0/pwm2")" "255" "pwm2 one loop after a reset: "
 echo "  ✓ A channel that was reset in EMERGENCY is corrected after one loop"
 
 # A steady CPU in ACTIVE makes no speed decision, but the write must continue.
