@@ -95,7 +95,7 @@ The sandboxed suite has 33 tests. CI tests Bash 4.4, 5.1, 5.2, and native Ubuntu
 When making changes, test the following scenarios:
 
 1. **Cold start**: Script starts with system below MIN_TEMP
-2. **Hot start**: Script starts with system above MIN_TEMP
+2. **Hot start**: Script starts with system above MIN_TEMP, also between MIN_TEMP and MIN_TEMP + HYSTERESIS. The fans turn at once
 3. **Temperature transitions**: Test all state transitions
 4. **Configuration changes**: Verify config reload works
 5. **Error conditions**: Test sensor failures, invalid configs, etc.

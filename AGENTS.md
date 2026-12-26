@@ -8,7 +8,7 @@ Adaptive fan controller for UniFi OS devices (UCG-Max, UCG-Fibre, UXG-Fibre, UDM
 - `install.sh` / `uninstall.sh` — run ON the UniFi device as root. `install.sh` uses complete local payloads first, then a checksum-verified pinned release (`FAN_CONTROL_VERSION`), an unverified branch (`FAN_CONTROL_BRANCH`), or the latest checksum-verified release. Tagged releases (`vX.Y.Z`) are the production identity.
 - `fan-control.service` — systemd unit installed to `/etc/systemd/system/`; runs `/data/fan-control/fan-control.sh` as root.
 - `VERSION` — repository release identity, stored as bare SemVer and logged at daemon startup.
-- Runtime state on device: `/data/fan-control/{config,temp_state,optimal_pwm}` plus `/var/run/fan-control.pid`, the status line `/run/fan-control.status` and the output files of the reader jobs in `/run/fan-control/`.
+- Runtime state on device: `/data/fan-control/{config,optimal_pwm}` plus `/var/run/fan-control.pid`, the status line `/run/fan-control.status`, and in `/run/fan-control/` the output files of the reader jobs and `temp_state`. The loop must not write to `/data`: it is flash storage.
 
 ## Verification
 

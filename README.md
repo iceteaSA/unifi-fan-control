@@ -121,7 +121,8 @@ HYSTERESIS=5           # Temperature buffer (°C)
 # Fan Behavior
 MIN_PWM=91        # Minimum active speed (0-255)
 MAX_PWM=255       # Maximum speed (0-255)
-MAX_PWM_STEP=25   # Maximum speed change per adjustment
+MAX_PWM_STEP=25   # Maximum speed change in one loop, to keep the fan quiet
+                  # An emergency and a hot drive ignore it and get their full speed at once
                   # Note: Due to hardware limitations, actual PWM values may vary slightly from requested values
 
 # Drive Temperature Floor
@@ -132,7 +133,8 @@ DRIVE_MAX_TEMP=70        # Reach maximum PWM (°C)
 DRIVE_CHECK_INTERVAL=60  # Drive temperature polling interval (seconds)
 
 # Advanced Tuning
-ALPHA=20          # Smoothing factor, lower values make the smoothed temp follow raw temp more closely (0-100 raw→smooth)
+ALPHA=20          # Smoothing factor (1-99), a higher value makes the reaction slower
+                  # A reading at MAX_TEMP or above starts the emergency at once with each value
 DEADBAND=1        # Temperature stability threshold (°C)
 LEARNING_RATE=5   # Hourly PWM optimization step size
 TAPER_MINS=90     # Cool-down duration (minutes)
@@ -168,6 +170,8 @@ systemctl restart fan-control.service
 - **TAPER → OFF**: Cool-down period (default: 90 minutes) completes
 - **TAPER → ACTIVE**: Temperature rises significantly above activation threshold (67°C, with 2°C buffer)
 - **EMERGENCY → ACTIVE**: Temperature drops significantly below critical level (80°C, with 5°C hysteresis)
+
+After a start of the service, the fans turn at once when the device is above 60°C. They do not wait for 65°C.
 
 ### When to change `TAPER_MINS`
 
