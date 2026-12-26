@@ -888,6 +888,7 @@ get_smoothed_temp() {
     read_cpu_temperature
     raw_temp_output=$SENSOR_OUTPUT
     local raw_temp
+    local previous=$SMOOTHED_TEMP
 
     # Check if we got valid output
     if ! [[ "$raw_temp_output" =~ ^[0-9]+(\.[0-9]+)?$ ]] ||
@@ -899,13 +900,14 @@ get_smoothed_temp() {
     else
         # Reset failure counter on successful read
         TEMP_READ_FAILURES=0
+        raw_temp=$((10#${raw_temp_output%%.*}))
+        # When the reads at the start failed, the start value 50 says nothing about the CPU
+        if [[ "$CPU_WAS_READABLE" == false ]] && ((raw_temp > SMOOTHED_TEMP)); then
+            SMOOTHED_TEMP=$raw_temp
+            SMOOTHED_EXACT=$raw_temp
+        fi
         CPU_WAS_READABLE=true
-        raw_temp=$(echo "$raw_temp_output" | awk '{print int($1)}')
     fi
-
-    # Ensure we have a valid temperature value
-    raw_temp=${raw_temp:-50}
-    local previous=$SMOOTHED_TEMP
 
     # Calculate new smoothed temperature using exponential smoothing formula:
     # smoothed_temp = (α × previous_smooth + (100 - α) × raw_temp) / 100
@@ -915,6 +917,8 @@ get_smoothed_temp() {
     # The C locale keeps the decimal point.
     local smoothed
     smoothed=$(LC_ALL=C awk "BEGIN { s = ($ALPHA * ${SMOOTHED_EXACT:-$SMOOTHED_TEMP} + (100 - $ALPHA) * $raw_temp) / 100; printf \"%.6f %.0f\", s, s }")
+    # A failed calculation must not hide the reading
+    [[ "$smoothed" =~ ^[0-9]+\.[0-9]+\ [0-9]+$ ]] || smoothed="$raw_temp $raw_temp"
     SMOOTHED_EXACT=${smoothed% *}
     SMOOTHED_TEMP=${smoothed#* }
 
