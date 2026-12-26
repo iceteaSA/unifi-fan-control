@@ -14,6 +14,7 @@ DRIVE_DEV_DIR="${FAN_CONTROL_DRIVE_DEV_DIR:-/dev}"
 STATUS_FILE="${FAN_CONTROL_STATUS_FILE:-/run/fan-control.status}"
 READ_DIR="${FAN_CONTROL_READ_DIR:-/run/fan-control}" # Output of the reader jobs
 UPTIME_FILE="${FAN_CONTROL_UPTIME_FILE:-/proc/uptime}"
+PID_FILE="${FAN_CONTROL_PID_FILE:-/var/run/fan-control.pid}"
 
 # Define default configuration values
 DEFAULT_MIN_PWM=91                                    # Minimum active fan speed (0-255)
@@ -34,6 +35,18 @@ DEFAULT_DRIVE_TEMP_ENABLED=auto
 DEFAULT_DRIVE_MIN_TEMP=50
 DEFAULT_DRIVE_MAX_TEMP=70
 DEFAULT_DRIVE_CHECK_INTERVAL=60
+
+###[ INSTANCE LOCK ]############################################################
+# FD held for the daemon's lifetime. flock is the authoritative guard; stale PID
+# ps-checks can false-positive on PID reuse. The lock comes before each write to a
+# file and before the EXIT trap, because the other instance controls the fans.
+# Open the lock FD WITHOUT truncating (>>) so a running instance's PID isn't clobbered
+exec 200>>"$PID_FILE"
+if ! flock -n 200; then
+    logger -t fan-control "ALERT: Another instance already holds the lock (PID $(cat "$PID_FILE" 2>/dev/null))"
+    exit 1
+fi
+echo $$ >"$PID_FILE"
 
 ###[ SAFE SPEED ]###############################################################
 # Fan speed when the need for cooling is not known: the middle of the PWM range
@@ -79,6 +92,7 @@ cleanup_failed_start() {
     else
         write_safe_speed "$HWMON_BASE"/hwmon*/device/pwm[1-9]
     fi
+    rm -f "$PID_FILE" 2>/dev/null
 }
 trap cleanup_failed_start EXIT
 
@@ -647,10 +661,6 @@ mkdir -p "$(dirname "$TEMP_STATE_FILE")" "$(dirname "$OPTIMAL_PWM_FILE")" || {
     exit 1
 }
 
-# Single instance lock + cleanup — FD held for the daemon's lifetime
-# flock is the authoritative guard; stale PID ps-checks can false-positive on PID reuse.
-PID_FILE="${FAN_CONTROL_PID_FILE:-/var/run/fan-control.pid}"
-
 # Nothing else cools the device after a stop, and systemd can fail to start the
 # daemon again. The known devices include a channel that is excluded at this time.
 cleanup() {
@@ -661,15 +671,6 @@ cleanup() {
     done
     rm -f "$PID_FILE" 2>/dev/null
 }
-
-# Open the lock FD WITHOUT truncating (>>) so a running instance's PID isn't clobbered
-exec 200>>"$PID_FILE"
-if ! flock -n 200; then
-    logger -t fan-control "ALERT: Another instance already holds the lock (PID $(cat "$PID_FILE" 2>/dev/null))"
-    trap - EXIT # The other instance controls the fans
-    exit 1
-fi
-echo $$ >"$PID_FILE"
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
