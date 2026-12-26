@@ -605,6 +605,11 @@ test_signal_during_replacement_rolls_back() {
     local status
 
     for signal in HUP INT TERM; do
+        # A shell cannot trap a signal that its parent ignores, as a job runner can do
+        if [[ -n "$(trap -p "$signal")" ]]; then
+            echo "NOTE: this shell ignores $signal, so its rollback is not tested"
+            continue
+        fi
         case "$signal" in
             HUP) status=129 ;;
             INT) status=130 ;;
