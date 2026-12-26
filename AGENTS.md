@@ -8,7 +8,7 @@ Adaptive fan controller for UniFi OS devices (UCG-Max, UCG-Fibre, UXG-Fibre, UDM
 - `install.sh` / `uninstall.sh` — run ON the UniFi device as root. `install.sh` uses complete local payloads first, then a checksum-verified pinned release (`FAN_CONTROL_VERSION`), an unverified branch (`FAN_CONTROL_BRANCH`), or the latest checksum-verified release. Tagged releases (`vX.Y.Z`) are the production identity.
 - `fan-control.service` — systemd unit installed to `/etc/systemd/system/`; runs `/data/fan-control/fan-control.sh` as root.
 - `VERSION` — repository release identity, stored as bare SemVer and logged at daemon startup.
-- Runtime state on device: `/data/fan-control/{config,optimal_pwm}` plus `/var/run/fan-control.pid`, the status line `/run/fan-control.status`, and in `/run/fan-control/` the output files of the reader jobs and `temp_state`. The loop must not write to `/data`: it is flash storage.
+- Runtime state on device: `/data/fan-control/{config,optimal_pwm}` plus `/var/run/fan-control.pid`, the status line `/run/fan-control.status`, and in `/run/fan-control/` the output files of the reader jobs and `temp_state`. The loop must not write to `/data`, because it is flash storage. The one exception is `optimal_pwm`, at most each 30 minutes.
 
 ## Verification
 
@@ -32,6 +32,8 @@ The sandboxed suite needs no device or root; it uses `FAN_CONTROL_*` env seams t
 
 - **Never remove config parameters.** The script self-heals configs: `check_param` appends missing keys, `validate_config` clamps bad values, and `migrate_config` rewrites old configs idempotently. New parameters need a `DEFAULT_*`, a `check_param` line, a `validate_config` line (if numeric), AND entries in all three heredoc config-rewrite blocks (initial create, corrected-values rewrite, migration rewrite) — they duplicate the full parameter list and drift silently if you miss one.
 - All writes to config/state files must go through the atomic tmp-file + `mv` pattern (`atomic_write_file`).
+- **Never call `exit` from a trap while `read -t` runs.** Bash keeps the time limit of that read active, and the next `$(...)` in the EXIT trap crashes the shell before it writes the safe speed. 44 of 416 stops right after a start crashed on bash 5.1.4. `wait_for_reader` and `stop_daemon` prevent this, so use `wait_for_reader` for each timed wait.
+- `MAX_PWM_STEP` is only for noise. It must not limit an emergency or the drive floor.
 - Fans must never be left stopped or in an undefined state. The EXIT traps in `fan-control.sh` write the safe speed (the middle between `MIN_PWM` and `MAX_PWM`) on a stop and on a failed start, because nothing else cools the device then and systemd can fail to start the program again. Only `uninstall.sh` ends with PWM 0, after it stops the service, because a person is present. Preserve this on any shutdown-path change.
 - PWM detection has two strategies for a reason: hwmon class dirs (UCG-Max, UNVR) then raw `device/` symlink paths (UDM-SE, whose adt7475 driver exposes no class-level pwm files). Sysfs permissions lie — writability is proven by writing the current value back, not by `test -w`.
 - Logging goes to syslog via `logger -t fan-control` with `PREFIX:` tags — ALERT, COLDSTART, CONFIG, DEADBAND, DETECT, DRIVE, ERROR, FATAL, FIXED, INIT, LEARNING, MIGRATE, SET, START, STATE, STATUS, TAPER, WARNING. Keep the pattern; TROUBLESHOOTING.md and users grep on those tags.

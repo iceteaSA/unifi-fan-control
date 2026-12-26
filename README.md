@@ -261,7 +261,8 @@ time=1766692800 version=1.2.3 state=OFF pwm=148 cpu=45 drive=57 floor=148 cpu_fa
 
 An unknown value is the word `none`. While reads fail, `cpu` and `drive` keep the last good
 temperature, so also read the failure counters. A drive that gave no reading since the start is
-not in `drive_failures`.
+not in `drive_failures`. A drive that disappears counts for 10 checks (10 minutes with the default
+settings), and then the script removes it from its list.
 
 With the default settings, give an alarm when `time` is more than 120 seconds old. The daemon then
 does not run or does not continue. The file stays after a stop.

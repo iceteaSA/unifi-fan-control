@@ -352,6 +352,7 @@ sudo systemctl restart fan-control.service
 |----------|---------|
 | `DRIVE: /dev/sda read failed; keeping its last good temperature 57°C` | The drive was readable before. Its last good temperature still counts for the floor. |
 | `DRIVE: /dev/sda read failed; excluding it from floor` | The drive gave no reading since the start, or its device is gone. It does not count for the floor. |
+| `DRIVE: /dev/sda is gone for 10 checks; removing it from the list` | You removed the drive, or it stopped working completely. If it returns, the script finds it again. |
 | `DRIVE: No drive gave a reading in 3 checks; floor is at least 173pwm` | At least one drive was readable before, and now none is. The fans run at the safe speed or faster until the first good reading. |
 | `DRIVE: All cached drives unreadable; floor disabled` | No drive gave a reading since the start. The CPU curve alone controls the fans. |
 | `DRIVE: /dev/sda read recovered` | The drive gives good readings again. |
