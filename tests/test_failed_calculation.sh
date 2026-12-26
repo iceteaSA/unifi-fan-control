@@ -31,6 +31,10 @@ for awk_body in 'exit 127' 'exit 0' 'echo "nan nan"'; do
     run_loops 1
     assert_eq "$(status_field state) $(status_field cpu) $(get_pwm)" "EMERGENCY 90 255" "awk '${awk_body}' at 90°C: "
 
+    if grep -q "Large temp difference" "$SANDBOX/syslog"; then
+        fail "awk '${awk_body}': the failed result was used as a temperature"
+    fi
+
     # The calculation starts again from the last reading.
     rm "$SANDBOX/bin/awk"
     echo "80" >"$SANDBOX/cputemp"

@@ -75,6 +75,15 @@ for alpha in 1 20 99; do
     finish "ALPHA=${alpha}: 85°C is an emergency in the same loop and does not flutter"
 done
 
+# ── A jump of more than 20°C resets the value one time ──────────────────────
+begin 99 60
+run_loops 1
+echo "84" >"$SANDBOX/cputemp"
+run_loops 4
+assert_eq "$(status_field cpu)" "84" "ALPHA=99 after a jump to 84°C: "
+assert_eq "$(count_log "ALERT: Large temp difference")" "1" "resets after one jump: "
+finish "A large jump resets the smoothed value one time"
+
 # ── A higher smoothed value stays when the reading falls toward MAX_TEMP ────
 begin 80 100
 run_loops 1
