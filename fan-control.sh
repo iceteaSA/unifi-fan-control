@@ -41,12 +41,19 @@ DEFAULT_DRIVE_CHECK_INTERVAL=60
 # ps-checks can false-positive on PID reuse. The lock comes before each write to a
 # file and before the EXIT trap, because the other instance controls the fans.
 # Open the lock FD WITHOUT truncating (>>) so a running instance's PID isn't clobbered
-exec 200>>"$PID_FILE"
-if ! flock -n 200; then
-    logger -t fan-control "ALERT: Another instance already holds the lock (PID $(cat "$PID_FILE" 2>/dev/null))"
-    exit 1
+lock_error=""
+if { exec 200>>"$PID_FILE"; } 2>/dev/null; then
+    lock_status=0
+    flock -n 200 2>/dev/null || lock_status=$?
+    if ((lock_status == 1)); then
+        logger -t fan-control "ALERT: Another instance already holds the lock (PID $(cat "$PID_FILE" 2>/dev/null))"
+        exit 1
+    fi
+    ((lock_status == 0)) || lock_error="flock gave status ${lock_status}"
+    echo $$ 2>/dev/null >"$PID_FILE"
+else
+    lock_error="${PID_FILE} did not open"
 fi
-echo $$ >"$PID_FILE"
 
 ###[ SAFE SPEED ]###############################################################
 # Fan speed when the need for cooling is not known: the middle of the PWM range
@@ -95,6 +102,11 @@ cleanup_failed_start() {
     rm -f "$PID_FILE" 2>/dev/null
 }
 trap cleanup_failed_start EXIT
+
+# Two instances are a smaller risk than a hot device without a daemon.
+if [[ -n "$lock_error" ]]; then
+    logger -t fan-control "WARNING: No instance lock (${lock_error}), continuing without it"
+fi
 
 # Create config file if it doesn't exist
 if [[ ! -f "$CONFIG_FILE" ]]; then
