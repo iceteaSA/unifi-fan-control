@@ -785,6 +785,11 @@ LAST_ADJUSTMENT=0    # Timestamp of last PWM optimization
 LAST_AVG_TEMP=0      # Previous temperature (for deadband calculations)
 TEMP_READ_FAILURES=0 # Track consecutive temperature reading failures
 CPU_WAS_READABLE=false
+TEMP_FAILURE_LOGGED=false # A failure line without a recovery line after it
+TEMP_FAILURE_LAST_LINE=0  # Uptime of the last failure line
+TEMP_FAILURE_WINDOW=0     # Uptime at the start of the current hour of failure lines
+TEMP_FAILURE_LINES=0      # Failure lines in that hour
+TEMP_FAILURE_MAX_LINES=30
 DRIVE_DEVICES=()
 DRIVE_METHODS=()
 DRIVE_READ_FAILURE_LOGGED=()
@@ -883,6 +888,32 @@ has_meaningful_temp_change() {
     return 1
 }
 
+# A sensor can fail for days, or at each second read, and the unit limits the log
+# lines of one day. MUST be called directly, never via $(...).
+log_temp_failure() {
+    local message="Failed to read temperature (attempt $TEMP_READ_FAILURES)"
+
+    read_uptime
+    if ((UPTIME_NOW - TEMP_FAILURE_WINDOW >= 3600)); then
+        TEMP_FAILURE_WINDOW=$UPTIME_NOW
+        TEMP_FAILURE_LINES=0
+    fi
+    if ((TEMP_READ_FAILURES > 3)); then
+        ((UPTIME_NOW - TEMP_FAILURE_LAST_LINE >= 3600)) || return
+        message="Temperature reads still fail (attempt $TEMP_READ_FAILURES)"
+    elif ((TEMP_FAILURE_LINES >= TEMP_FAILURE_MAX_LINES)); then
+        return
+    fi
+
+    TEMP_FAILURE_LINES=$((TEMP_FAILURE_LINES + 1))
+    if ((TEMP_FAILURE_LINES == TEMP_FAILURE_MAX_LINES)); then
+        message+=" - no more failure lines for up to 1 hour"
+    fi
+    logger -t fan-control "ERROR: $message"
+    TEMP_FAILURE_LAST_LINE=$UPTIME_NOW
+    TEMP_FAILURE_LOGGED=true
+}
+
 get_smoothed_temp() {
     local raw_temp_output
     read_cpu_temperature
@@ -894,10 +925,14 @@ get_smoothed_temp() {
     if ! [[ "$raw_temp_output" =~ ^[0-9]+(\.[0-9]+)?$ ]] ||
         ((10#${raw_temp_output%%.*} < MIN_VALID_TEMP)); then
         TEMP_READ_FAILURES=$((TEMP_READ_FAILURES + 1))
-        logger -t fan-control "ERROR: Failed to read temperature (attempt $TEMP_READ_FAILURES)"
+        log_temp_failure
         # Use last known temperature — fail-safe decision is in update_fan_state
         raw_temp=$SMOOTHED_TEMP
     else
+        if [[ "$TEMP_FAILURE_LOGGED" == true ]]; then
+            logger -t fan-control "FIXED: Temperature reads work again (failures: $TEMP_READ_FAILURES)"
+            TEMP_FAILURE_LOGGED=false
+        fi
         # Reset failure counter on successful read
         TEMP_READ_FAILURES=0
         raw_temp=$((10#${raw_temp_output%%.*}))
