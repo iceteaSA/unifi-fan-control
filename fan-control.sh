@@ -1270,43 +1270,40 @@ set_fan_speed() {
     local new_speed=$1
     local current_temp=$SMOOTHED_TEMP
     local reason="Normal operation"
+    local limit
 
-    # Emergency override
+    # The ramp only reduces noise, so it must not delay an emergency or the drive floor.
     if ((current_temp >= MAX_TEMP)); then
         new_speed=$MAX_PWM
         reason="EMERGENCY: Temp ${current_temp}°C ≥ ${MAX_TEMP}°C"
-    fi
-
-    # Special handling for OFF state
-    if ((CURRENT_STATE == STATE_OFF)); then
+    elif ((CURRENT_STATE == STATE_EMERGENCY)); then
+        new_speed=$MAX_PWM
+        reason="EMERGENCY: Temp ${current_temp}°C > $((MAX_TEMP - HYSTERESIS))°C"
+    elif ((CURRENT_STATE == STATE_OFF)); then
         new_speed=0 # Force 0 PWM regardless of other logic
         reason="OFF state override"
     else
-        # Apply ramp limits only in non-OFF states
-        if ((new_speed > LAST_PWM + MAX_PWM_STEP)); then
-            reason="Ramp-up limited: ${LAST_PWM}→$((LAST_PWM + MAX_PWM_STEP))pwm"
-            new_speed=$((LAST_PWM + MAX_PWM_STEP))
-        elif ((new_speed < LAST_PWM - MAX_PWM_STEP)); then
-            reason="Ramp-down limited: ${LAST_PWM}→$((LAST_PWM - MAX_PWM_STEP))pwm"
-            new_speed=$((LAST_PWM - MAX_PWM_STEP))
-        fi
-
-        # Enforce MIN/MAX only in active states
         new_speed=$((new_speed > MAX_PWM ? MAX_PWM : new_speed))
         new_speed=$((new_speed < MIN_PWM ? MIN_PWM : new_speed))
+
+        # A fan that starts goes to MIN_PWM at once
+        limit=$((LAST_PWM + MAX_PWM_STEP))
+        limit=$((limit < MIN_PWM ? MIN_PWM : limit))
+        if ((new_speed > limit)); then
+            new_speed=$limit
+            reason="Ramp-up limited: ${LAST_PWM}→${new_speed}pwm"
+        elif ((new_speed < LAST_PWM - MAX_PWM_STEP)); then
+            new_speed=$((LAST_PWM - MAX_PWM_STEP))
+            reason="Ramp-down limited: ${LAST_PWM}→${new_speed}pwm"
+        fi
     fi
 
     # The floor follows the OFF override so a hot drive can still start a cool CPU's fan.
     if ((DRIVE_PWM_FLOOR > new_speed)); then
-        if ((DRIVE_PWM_FLOOR > LAST_PWM + MAX_PWM_STEP)); then
-            new_speed=$((LAST_PWM + MAX_PWM_STEP))
-            reason="Drive floor ramp-up: ${LAST_PWM}→${new_speed}pwm"
-        else
-            new_speed=$DRIVE_PWM_FLOOR
-            reason="Drive temperature floor: ${DRIVE_TEMP}°C"
-            if ((DRIVE_CHECKS_WITHOUT_READING >= DRIVE_FAILSAFE_CHECKS)); then
-                reason="Drive read fail-safe"
-            fi
+        new_speed=$DRIVE_PWM_FLOOR
+        reason="Drive temperature floor: ${DRIVE_TEMP}°C"
+        if ((DRIVE_CHECKS_WITHOUT_READING >= DRIVE_FAILSAFE_CHECKS && DRIVE_PWM_FLOOR == SAFE_PWM)); then
+            reason="Drive read fail-safe"
         fi
     fi
 

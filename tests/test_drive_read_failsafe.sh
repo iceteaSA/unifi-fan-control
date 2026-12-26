@@ -100,7 +100,7 @@ touch "$SANDBOX/smartctl_fail_sda"
 run_loops 2
 assert_pwm 0 "two failed checks"
 run_loops 1
-assert_pwm 25 "the ramp starts at the third failed check"
+assert_pwm 173 "the full safe speed at the third failed check"
 run_loops 8
 assert_pwm 173 "safe speed"
 assert_eq "$(grep -c "No drive gave a reading in 3 checks" "$SANDBOX/syslog")" "1" "one fail-safe log line: "
