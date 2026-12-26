@@ -11,6 +11,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/lib/harness.sh"
 trap teardown_sandbox EXIT
 
+script="${FAN_CONTROL_SCRIPT:-$SCRIPT_DIR/../fan-control.sh}"
+if grep -nE '^[^#]*read[[:space:]].*-t' "$script"; then
+    fail "the script uses a timed read of bash again"
+fi
+
 setup_sandbox
 touch "$FAN_CONTROL_DRIVE_DEV_DIR/sda"
 echo '{"temperature":{"current":40}}' >"$SANDBOX/smartctl_response"
