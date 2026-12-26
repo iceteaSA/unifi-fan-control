@@ -39,3 +39,12 @@ setup_sandbox
 printf '#!/usr/bin/env bash\necho "flock: 200: No locks available" >&2\nexit 71\n' >"$SANDBOX/bin/flock"
 chmod +x "$SANDBOX/bin/flock"
 assert_control_without_lock "error of the flock tool"
+
+# A full file system: the lock file opens, but the PID does not fit.
+setup_sandbox
+ln -s /dev/full "$SANDBOX/pid"
+use_stepped_clock
+start_daemon 2>"$SANDBOX/stderr"
+run_loops 1 || fail "full file system: the daemon does not run"
+assert_eq "$(cat "$SANDBOX/stderr")" "" "full file system, error text for the journal: "
+echo "  ✓ full file system: the daemon runs without error text"
