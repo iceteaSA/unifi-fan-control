@@ -5,6 +5,8 @@ HWMON_BASE="${FAN_CONTROL_HWMON_BASE:-/sys/class/hwmon}"
 INSTALL_DIR="${FAN_CONTROL_INSTALL_DIR:-/data/fan-control}"
 SERVICE_FILE="${FAN_CONTROL_SERVICE_FILE:-/etc/systemd/system/fan-control.service}"
 PID_FILE="${FAN_CONTROL_PID_FILE:-/var/run/fan-control.pid}"
+STATUS_FILE="${FAN_CONTROL_STATUS_FILE:-/run/fan-control.status}"
+READ_DIR="${FAN_CONTROL_READ_DIR:-/run/fan-control}"
 CONFIG_FILE="$INSTALL_DIR/config"
 
 # Check for root privileges
@@ -63,6 +65,8 @@ fi
 echo "Removing system files..."
 rm -f "$SERVICE_FILE" || echo "Warning: Could not remove service file"
 rm -f "$PID_FILE" || echo "Warning: Could not remove PID file"
+rm -f "$STATUS_FILE" "$STATUS_FILE.tmp" || echo "Warning: Could not remove status file"
+rm -rf "$READ_DIR" || echo "Warning: Could not remove $READ_DIR"
 
 # Remove data files
 echo "Removing data files..."

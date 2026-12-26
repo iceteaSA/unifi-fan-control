@@ -7,12 +7,14 @@ umask 077
 
 ###[ CONFIGURATION ]###########################################################
 CONFIG_FILE="${FAN_CONTROL_CONFIG_FILE:-/data/fan-control/config}"
-TEMP_STATE_FILE="${FAN_CONTROL_TEMP_STATE_FILE:-/data/fan-control/temp_state}"
 HWMON_BASE="${FAN_CONTROL_HWMON_BASE:-/sys/class/hwmon}"
 VERSION_FILE="${FAN_CONTROL_VERSION_FILE:-/data/fan-control/VERSION}"
 DRIVE_DEV_DIR="${FAN_CONTROL_DRIVE_DEV_DIR:-/dev}"
 STATUS_FILE="${FAN_CONTROL_STATUS_FILE:-/run/fan-control.status}"
 READ_DIR="${FAN_CONTROL_READ_DIR:-/run/fan-control}" # Output of the reader jobs
+# In memory, because the loop writes it often. No sensor has this name: they are cpu,
+# nvme?n? and sd?.
+TEMP_STATE_FILE="${FAN_CONTROL_TEMP_STATE_FILE:-$READ_DIR/temp_state}"
 UPTIME_FILE="${FAN_CONTROL_UPTIME_FILE:-/proc/uptime}"
 PID_FILE="${FAN_CONTROL_PID_FILE:-/var/run/fan-control.pid}"
 
@@ -668,10 +670,21 @@ else
 fi
 
 # Ensure directories for state files exist
-mkdir -p "$(dirname "$TEMP_STATE_FILE")" "$(dirname "$OPTIMAL_PWM_FILE")" || {
+state_dirs=("$(dirname "$OPTIMAL_PWM_FILE")")
+# Each sensor read creates READ_DIR. A failure there is not fatal: no read succeeds
+# then, and the fail-safe sets MAX_PWM.
+if [[ "$TEMP_STATE_FILE" != "$READ_DIR/temp_state" ]]; then
+    state_dirs+=("$(dirname "$TEMP_STATE_FILE")")
+fi
+mkdir -p "${state_dirs[@]}" || {
     logger -t fan-control "FATAL: Failed to create required directories"
     exit 1
 }
+
+# Older versions kept the saved temperature beside the config.
+if [[ -z "${FAN_CONTROL_TEMP_STATE_FILE:-}" ]]; then
+    rm -f "$(dirname "$CONFIG_FILE")/temp_state" 2>/dev/null
+fi
 
 # Nothing else cools the device after a stop, and systemd can fail to start the
 # daemon again. The known devices include a channel that is excluded at this time.
@@ -749,9 +762,9 @@ atomic_write_file() {
 
 # Initialize smoothed temp from state file or raw temp
 read_cpu_temperature
-raw_temp=$(awk '{print int($1)}' <<<"$SENSOR_OUTPUT")
-if ! [[ "$raw_temp" =~ ^[0-9]+$ ]] || ((10#$raw_temp < MIN_VALID_TEMP)); then
-    raw_temp=50
+raw_temp=50
+if [[ "$SENSOR_OUTPUT" =~ ^([0-9]+)(\.[0-9]+)?$ ]] && ((10#${BASH_REMATCH[1]} >= MIN_VALID_TEMP)); then
+    raw_temp=$((10#${BASH_REMATCH[1]}))
 fi
 if [[ -f "$TEMP_STATE_FILE" ]]; then
     saved_temp=$(cat "$TEMP_STATE_FILE" 2>/dev/null)

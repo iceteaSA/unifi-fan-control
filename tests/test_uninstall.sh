@@ -41,7 +41,7 @@ STUB
 #!/usr/bin/env bash
 for arg in "\$@"; do
     case "\$arg" in
-        /etc/systemd/system/fan-control.service|/var/run/fan-control.pid|/data/fan-control)
+        /etc/systemd/system/fan-control.service|/var/run/fan-control.pid|/data/fan-control|/run/fan-control*)
             exit 1
             ;;
     esac
@@ -66,6 +66,9 @@ prepare_case() {
     printf 'installed data\n' >"$FAN_CONTROL_INSTALL_DIR/config"
     printf 'service\n' >"$FAN_CONTROL_SERVICE_FILE"
     printf '1234\n' >"$FAN_CONTROL_PID_FILE"
+    printf 'time=1\n' | tee "$FAN_CONTROL_STATUS_FILE" >"${FAN_CONTROL_STATUS_FILE}.tmp"
+    mkdir "$FAN_CONTROL_READ_DIR"
+    printf '50\n' >"$FAN_CONTROL_READ_DIR/temp_state"
 }
 
 run_uninstaller() {
@@ -84,6 +87,9 @@ assert_system_files_removed() {
     assert_removed "$FAN_CONTROL_INSTALL_DIR"
     assert_removed "$FAN_CONTROL_SERVICE_FILE"
     assert_removed "$FAN_CONTROL_PID_FILE"
+    assert_removed "$FAN_CONTROL_STATUS_FILE"
+    assert_removed "${FAN_CONTROL_STATUS_FILE}.tmp"
+    assert_removed "$FAN_CONTROL_READ_DIR"
 }
 
 test_class_directory_pwm_reset() {
