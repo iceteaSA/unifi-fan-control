@@ -39,7 +39,7 @@ consoles and gateways running full UniFi OS.
   - A drive that fails a read keeps its last good temperature
   - After 3 checks in which no drive gives a reading, the fans run at the safe speed or faster
   - The safe speed is the middle between `MIN_PWM` and `MAX_PWM` (173 with the defaults)
-  - A stop or a failed start leaves the fans at the safe speed, not at 0
+  - A stop, a crash or a failed start leaves the fans at the safe speed, not at 0
   - Each hardware read is a background job, and the control loop waits for it for a maximum of 10 seconds
   - Each loop writes the wanted fan speed again, which corrects a channel that the firmware reset
   - A drive that appears after the start is found at the next drive check

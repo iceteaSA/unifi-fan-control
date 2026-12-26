@@ -376,6 +376,8 @@ done
 
 This is correct. A stop or a failed start leaves the fans at the safe speed, the middle between `MIN_PWM` and `MAX_PWM`. Nothing else cools the device while the service does not run. `uninstall.sh` sets the fans to 0.
 
+If the service crashes or the system kills it, systemd runs `fan-control.sh --safe-speed`, which sets the same speed. The log then says `SET: Safe speed 173pwm after the end of the daemon`. You can also run this command by hand while the service is stopped. While the service runs, the command changes nothing.
+
 ---
 ## Configuration Issues
 
