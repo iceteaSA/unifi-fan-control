@@ -5,6 +5,13 @@ All notable changes to the UCG Max Fan Control project will be documented in thi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.8](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.7...v1.2.8) (2026-12-27)
+
+
+### Bug Fixes
+
+* read a setting with a zero in front as a normal number ([#68](https://github.com/iceteaSA/unifi-fan-control/issues/68)) ([36849d6](https://github.com/iceteaSA/unifi-fan-control/commit/36849d68822c87df1d37780d298798fdd4e80d71))
+
 ## [1.2.7](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.6...v1.2.7) (2026-12-27)
 
 
