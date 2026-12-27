@@ -41,7 +41,7 @@ What should happen instead?
 ## Logs
 
 ```bash
-# Paste relevant logs from: journalctl -u fan-control.service -n 100
+# Paste relevant logs from: journalctl -t fan-control -n 100
 # Include any ERROR, ALERT, or FATAL messages
 
 ```

@@ -87,7 +87,9 @@ The control loop does not write to `/data`, with one exception: `optimal_pwm`, a
 
 ## Log
 
-The unit permits 10,000 lines each day. After that, systemd drops the lines until the next day, also the important ones. Thus a line in the loop appears only when something changed.
+The unit permits 10,000 lines each day. After that, systemd drops the lines until the next day, also the important ones. Thus a line in the loop appears only when something changed. The kinds of lines that can come in each loop go through `log_loop_line`, which permits 200 lines each hour.
+
+Each line comes from a short `logger` process. It is often gone before journald finds its unit, and then the line has no unit name. Thus `journalctl -t fan-control` shows all lines, and `journalctl -u` does not.
 
 ## Installation
 

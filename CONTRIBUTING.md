@@ -19,7 +19,7 @@ Before creating bug reports, please check existing issues to avoid duplicates. W
   - Device model (UCG-Max, UCG-Fibre, UXG-Fibre, UNVR)
   - UniFi OS version
   - Current configuration (`/data/fan-control/config`)
-- **Relevant logs** from `journalctl -u fan-control.service`
+- **Relevant logs** from `journalctl -t fan-control`
 - **Temperature readings** and PWM values if applicable
 
 ### Suggesting Enhancements
