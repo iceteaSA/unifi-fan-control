@@ -242,22 +242,22 @@ This minimizes supply chain risk.
 
 ## Audit Log
 
-Users can monitor all fan control operations via systemd journal:
+Users can monitor the fan control operations in the systemd journal. It is no complete record: the script limits repeated messages, and the system deletes old messages.
 
 ```bash
-# Complete audit trail
+# Messages of the script
 journalctl -t fan-control
 
-# All configuration changes
+# Configuration changes
 journalctl -t fan-control | grep "CONFIG:"
 
-# All state changes
+# State changes
 journalctl -t fan-control | grep "STATE:"
 
-# All PWM changes
+# PWM changes
 journalctl -t fan-control | grep "SET:"
 
-# All errors
+# Errors
 journalctl -t fan-control | grep "ERROR:"
 ```
 

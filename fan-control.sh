@@ -325,7 +325,7 @@ if [ ${#missing_params[@]} -gt 0 ]; then
         # Add each missing parameter
         update_failed=false
         for i in "${!missing_params[@]}"; do
-            if ! echo "${missing_params[$i]}=${missing_values[$i]}        ${missing_comments[$i]}" >>"$temp_config" 2>/dev/null; then
+            if ! echo "${missing_params[$i]}=${missing_values[$i]}        ${missing_comments[$i]}" 2>/dev/null >>"$temp_config"; then
                 logger -t fan-control "ERROR: Failed to add parameter ${missing_params[$i]} to config file"
                 update_failed=true
                 break
@@ -686,7 +686,7 @@ detect_pwm_devices() {
             continue
         fi
         set_manual_mode "$pwm_file"
-        if ! echo "$current_val" >"$pwm_file" 2>/dev/null; then
+        if ! echo "$current_val" 2>/dev/null >"$pwm_file"; then
             if [[ "${PWM_DEVICE_STATUS[$pwm_file]:-}" != "excluded" ]]; then
                 log_limited device "DETECT: ${pwm_file} unavailable, excluding"
                 devices_changed=true
@@ -718,7 +718,7 @@ detect_pwm_devices() {
         # seconds clears the measured one-second RPM registration point without
         # waiting for the six-second settling time.
         for pwm_file in "${writable[@]}"; do
-            if ! echo "$MAX_PWM" >"$pwm_file" 2>/dev/null; then
+            if ! echo "$MAX_PWM" 2>/dev/null >"$pwm_file"; then
                 log_limited device "DETECT: ${pwm_file} unavailable, excluding"
                 PWM_DEVICE_STATUS["$pwm_file"]="excluded"
             fi
@@ -743,7 +743,7 @@ detect_pwm_devices() {
             log_limited device "DETECT: ${pwm_file} writable again, including"
             devices_changed=true
             if ((LAST_PWM >= 0)); then
-                if ! echo "$LAST_PWM" >"$pwm_file" 2>/dev/null; then
+                if ! echo "$LAST_PWM" 2>/dev/null >"$pwm_file"; then
                     log_limited device "ERROR: Failed to restore PWM device $pwm_file after detection"
                     PWM_DEVICE_STATUS["$pwm_file"]="excluded"
                     continue
@@ -803,7 +803,7 @@ else
         exit 1
     }
     set_manual_mode "$FAN_PWM_DEVICE"
-    if ! echo "$_current_val" >"$FAN_PWM_DEVICE" 2>/dev/null; then
+    if ! echo "$_current_val" 2>/dev/null >"$FAN_PWM_DEVICE"; then
         logger -t fan-control "FATAL: PWM device $FAN_PWM_DEVICE not writable"
         exit 1
     fi
@@ -902,7 +902,7 @@ atomic_write_file() {
     local content="$2"
     local temp_file="${target_file}.tmp"
 
-    if ! echo "$content" >"$temp_file" 2>/dev/null; then
+    if ! echo "$content" 2>/dev/null >"$temp_file"; then
         log_limited device "ERROR: Failed to write to temporary file for $target_file"
         return 1
     elif ! mv "$temp_file" "$target_file" 2>/dev/null; then
@@ -1525,7 +1525,7 @@ set_fan_speed() {
         # (e.g., setting 50 might result in ~48, or 100 might result in ~92)
         local write_ok=true
         for pwm_dev in "${FAN_PWM_DEVICES[@]}"; do
-            if ! echo "$new_speed" >"$pwm_dev" 2>/dev/null; then
+            if ! echo "$new_speed" 2>/dev/null >"$pwm_dev"; then
                 log_limited device "ERROR: Failed to write to PWM device $pwm_dev"
                 if [[ ! -e "$pwm_dev" ]]; then
                     log_limited device "FATAL: PWM device $pwm_dev no longer exists"
@@ -1635,7 +1635,7 @@ update_fan_state() {
             log_limited state "ALERT: Sensor fail-safe active (${TEMP_READ_FAILURES} consecutive read failures) - forcing MAX_PWM"
         fi
         for pwm_dev in "${FAN_PWM_DEVICES[@]}"; do
-            echo "$MAX_PWM" >"$pwm_dev" 2>/dev/null
+            echo "$MAX_PWM" 2>/dev/null >"$pwm_dev"
         done
         LAST_PWM=$MAX_PWM
         WANTED_PWM=$MAX_PWM

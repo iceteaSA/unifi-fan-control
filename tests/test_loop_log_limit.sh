@@ -110,6 +110,27 @@ echo "  ✓ Repeated trouble has a limit, and a drive that is gone is always log
 stop_daemon
 cleanup_sandbox
 
+# ── Failed writes ───────────────────────────────────────────────────────────
+# An error text of bash goes to the journal too, and no limit counts it.
+setup_sandbox
+use_stepped_clock
+echo "66" >"$SANDBOX/cputemp"
+echo 0 >"$SANDBOX/hwmon/hwmon0/pwm2"
+start_daemon 2>"$SANDBOX/stderr"
+run_loops 1
+rm "$SANDBOX/hwmon/hwmon0/pwm2"
+mkdir "$SANDBOX/hwmon/hwmon0/pwm2" "$SANDBOX/temp_state.tmp"
+for temp in 72 78 90 FAIL FAIL FAIL FAIL; do
+    echo "$temp" >"$SANDBOX/cputemp"
+    run_loops 1
+done
+(($(count_log "ERROR: Failed to write to PWM device") > 0)) || fail "no write to a fan channel failed"
+(($(count_log "ERROR: Failed to write to temporary file") > 0)) || fail "no write of the temperature failed"
+assert_eq "$(cat "$SANDBOX/stderr")" "" "error text of bash: "
+echo "  ✓ A failed write gives no other text than its log line"
+stop_daemon
+cleanup_sandbox
+
 # ── A device whose fans are only in the raw device folder ───────────────────
 setup_sandbox
 use_stepped_clock

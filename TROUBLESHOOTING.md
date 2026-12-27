@@ -556,7 +556,7 @@ Thus the script limits the messages that can repeat, for about one hour at a tim
 | State changes: `STATE:` and `ALERT:` | 40 |
 | Trouble with fans, drives and files | 40 |
 
-The last message before a pause says `no more lines of this kind for up to 1 hour`. The fans still react during the pause. The `STATUS:` line always comes, and also the line about a drive that is gone.
+The last message before a pause says `no more lines of this kind for up to 1 hour`. The fans still react during the pause. The `STATUS:` line and the line about a drive that is gone have no such limit.
 
 **Solutions**:
 ```bash
