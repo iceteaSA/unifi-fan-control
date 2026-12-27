@@ -1834,6 +1834,32 @@ rewrite_wanted_speed() {
     done
 }
 
+# In this order, a signal before the sleep cannot wait for the end of the sleep.
+pause() {
+    SLEEPING=true
+    exit_if_stopped
+    sleep "$1"
+    SLEEPING=false
+    exit_if_stopped
+}
+
+# UniFi's own fan control can lower a channel a few seconds after our write: on a UNVR
+# with a drive at 51 °C, 255 was 210 again after 5 seconds. So a speed above the safe
+# speed is written again each second.
+wait_for_next_loop() {
+    local seconds_left=$((10#$CHECK_INTERVAL))
+
+    if ((WANTED_PWM <= SAFE_PWM)); then
+        pause "$CHECK_INTERVAL"
+        return
+    fi
+    while ((seconds_left > 0)); do
+        pause 1
+        rewrite_wanted_speed
+        seconds_left=$((seconds_left - 1))
+    done
+}
+
 # Main loop
 declare -i loop_counter=0
 declare -i pwm_recheck_counter=0
@@ -1857,10 +1883,5 @@ while true; do
         logger -t fan-control "STATUS: State=${state_name} | PWM=${LAST_PWM} | Temp=${current_temp}°C"
     }
 
-    # In this order, a signal before the sleep cannot wait for the end of the sleep.
-    SLEEPING=true
-    exit_if_stopped
-    sleep "$CHECK_INTERVAL"
-    SLEEPING=false
-    exit_if_stopped
+    wait_for_next_loop
 done

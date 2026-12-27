@@ -126,8 +126,10 @@ STUB
     chmod +x "$SANDBOX/bin/smartctl"
 
     # Stub: sleep — accelerates daemon loop by sleeping 0.05s
+    # At a high speed, the pause between two loops has steps of one second.
     cat >"$SANDBOX/bin/sleep" <<STUB
 #!/usr/bin/env bash
+[[ "\$1" != "1" ]] || exec "$real_sleep_path" 0.003
 exec "$real_sleep_path" 0.05
 STUB
     chmod +x "$SANDBOX/bin/sleep"
@@ -174,9 +176,18 @@ STUB
 if [[ "\$1" == "2" || "\$1" == "0.05" ]]; then
     exec "$real_sleep_path" 0.05
 fi
-echo \$((\$(cat "$SANDBOX/clock") + \$1)) >"$SANDBOX/clock"
+# At a high speed, the pause has steps of one second. The last step is the loop.
+seconds=\$1
+if [[ "\$1" == "1" ]]; then
+    seconds=\$(sed -n 's/^CHECK_INTERVAL=\([0-9]*\).*/\1/p' "\$FAN_CONTROL_CONFIG_FILE" 2>/dev/null | tail -n 1)
+    [[ -n "\$seconds" ]] || exit 0 # The sandbox is gone
+    echo step >>"$SANDBOX/pause_steps"
+    ((\$(wc -l <"$SANDBOX/pause_steps") >= seconds)) || exit 0
+    : >"$SANDBOX/pause_steps"
+fi
+echo \$((\$(cat "$SANDBOX/clock") + seconds)) >"$SANDBOX/clock"
 read -r uptime _ <"$SANDBOX/uptime"
-echo "\$((\${uptime%%.*} + \$1)).00 0.00" >"$SANDBOX/uptime"
+echo "\$((\${uptime%%.*} + seconds)).00 0.00" >"$SANDBOX/uptime"
 echo tick >>"$SANDBOX/ticks"
 while [[ -d "$SANDBOX" && ! -e "$SANDBOX/free_run" ]] &&
     ((\$(wc -l <"$SANDBOX/ticks") > \$(cat "$SANDBOX/steps"))); do

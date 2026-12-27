@@ -27,6 +27,11 @@ kill_daemon() {
         flock -n "$SANDBOX/pid" true && break
         /bin/sleep 0.05
     done
+    # A signal between the two parts of a write leaves an empty file. In sysfs, a file
+    # keeps its value.
+    for pwm_file in "$SANDBOX"/hwmon/hwmon*/pwm[1-9]; do
+        [[ ! -f "$pwm_file" || -s "$pwm_file" ]] || echo 0 >"$pwm_file"
+    done
     : >"$SANDBOX/syslog"
 }
 
