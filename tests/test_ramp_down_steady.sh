@@ -64,7 +64,8 @@ for step in 25 2; do
     echo "ALPHA=1" >>"$SANDBOX/config"
     echo "76" >"$SANDBOX/cputemp"
     start_daemon
-    for ((i = 0; i < 60; i++)); do
+    # With step 2, the fan needs 60 loops to its speed.
+    for ((i = 0; i < 80; i++)); do
         echo "$((76 + i % 2))" >"$SANDBOX/cputemp"
         run_loops 1
     done

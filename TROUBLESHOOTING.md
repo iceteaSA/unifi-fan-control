@@ -24,7 +24,8 @@ This guide covers common issues and their solutions for the UniFi Fan Control sy
 **Check service status**:
 ```bash
 systemctl status fan-control.service
-journalctl -u fan-control.service -n 50
+journalctl -u fan-control.service -n 50   # Messages of systemd about the service
+journalctl -t fan-control -n 50           # Messages of the script
 ```
 
 **Common causes**:
@@ -71,7 +72,8 @@ journalctl -u fan-control.service -n 50
 
 **Check logs for errors**:
 ```bash
-journalctl -u fan-control.service -f
+journalctl -u fan-control.service -n 50   # Messages of systemd about the service
+journalctl -t fan-control -n 50           # Messages of the script
 ```
 
 **Common causes**:
@@ -112,7 +114,7 @@ cat /sys/class/hwmon/hwmon0/pwm1
 2. **Sensor failure safety mode**: Multiple temperature read failures
    ```bash
    # Check for temperature reading errors
-   journalctl -u fan-control.service | grep "ERROR.*temperature"
+   journalctl -t fan-control | grep "ERROR.*temperature"
    ```
 
 **Solutions**:
@@ -270,12 +272,12 @@ sudo systemctl restart fan-control.service
 ubnt-systool cputemp
 
 # Check smoothed vs raw in logs
-journalctl -u fan-control.service -n 20 | grep "TEMP:"
+journalctl -t fan-control -n 20 | grep "TEMP:"
 ```
 
-`TEMP:` is logged when the raw or smoothed value changes. A quiet `TEMP:`
-stream is normal at a stable temperature; `STATUS:` remains the heartbeat and
-is written every 10 control cycles.
+`TEMP:` is logged when the raw or smoothed value changes. It is quiet at a stable
+temperature, and also during a pause of the log limit. Use `STATUS:` for the current
+value. The script writes it every 10 control cycles.
 
 **Common causes**:
 
@@ -330,7 +332,7 @@ The drive floor is separate from the CPU curve. It starts at 50°C and reaches m
 
 **Check**:
 ```bash
-journalctl -u fan-control.service -n 50 | grep "DRIVE:"
+journalctl -t fan-control -n 50 | grep "DRIVE:"
 ```
 
 **Tune or disable it**:
@@ -406,7 +408,7 @@ systemctl status fan-control.service
 
 **Check corrected values**:
 ```bash
-journalctl -u fan-control.service | grep "CONFIG:"
+journalctl -t fan-control | grep "CONFIG:"
 cat /data/fan-control/config
 ```
 
@@ -541,10 +543,20 @@ sudo systemctl start fan-control.service
 
 **Check log volume**:
 ```bash
-journalctl -u fan-control.service --since "1 hour ago" | wc -l
+journalctl -t fan-control --since "1 hour ago" | wc -l
 ```
 
-**Note**: Service has built-in rate limiting (10,000 logs/day)
+**Note**: The service can write 10,000 lines each day. After that, the system drops its messages.
+
+Thus the script limits the messages that can repeat, for about one hour at a time:
+
+| Messages | Limit |
+|---|---|
+| Readings and speeds: `TEMP:`, `CALC:`, `DEADBAND:`, `TAPER:`, `SET:`, and the drive floor | 180 |
+| State changes: `STATE:` and `ALERT:` | 40 |
+| Trouble with fans, drives and files | 40 |
+
+The last message before a pause says `no more lines of this kind for up to 1 hour`. The fans still react during the pause. The `STATUS:` line and the line about a drive that is gone have no such limit.
 
 **Solutions**:
 ```bash
@@ -559,6 +571,8 @@ sudo systemctl restart fan-control.service
 
 ## Diagnostic Commands
 
+Use `journalctl -t fan-control` to read the messages of the script. `journalctl -u fan-control.service` does not show all of them. On two devices, 44 to 64 percent of the lines were missing there.
+
 ### Essential Checks
 
 ```bash
@@ -566,10 +580,10 @@ sudo systemctl restart fan-control.service
 systemctl status fan-control.service
 
 # Live log monitoring
-journalctl -u fan-control.service -f
+journalctl -t fan-control -f
 
 # Recent logs
-journalctl -u fan-control.service -n 50
+journalctl -t fan-control -n 50
 
 # Current temperature
 ubnt-systool cputemp
@@ -590,39 +604,39 @@ cat /data/fan-control/VERSION
 cat /data/fan-control/optimal_pwm
 
 # Check for errors
-journalctl -u fan-control.service | grep -E "ERROR|FATAL|ALERT"
+journalctl -t fan-control | grep -E "ERROR|FATAL|ALERT"
 ```
 
 ### State Information
 
 ```bash
 # View recent state transitions
-journalctl -u fan-control.service | grep "STATE:"
+journalctl -t fan-control | grep "STATE:"
 
 # View recent PWM changes
-journalctl -u fan-control.service | grep "SET:"
+journalctl -t fan-control | grep "SET:"
 
 # View learning activity
-journalctl -u fan-control.service | grep "LEARNING:"
+journalctl -t fan-control | grep "LEARNING:"
 
 # View status updates
-journalctl -u fan-control.service | grep "STATUS:"
+journalctl -t fan-control | grep "STATUS:"
 ```
 
 ### Performance Analysis
 
 ```bash
 # Temperature trends (last hour)
-journalctl -u fan-control.service --since "1 hour ago" | grep "TEMP:"
+journalctl -t fan-control --since "1 hour ago" | grep "TEMP:"
 
 # Daemon heartbeat and current temperature
-journalctl -u fan-control.service --since "1 hour ago" | grep "STATUS:"
+journalctl -t fan-control --since "1 hour ago" | grep "STATUS:"
 
 # PWM adjustments (last hour)
-journalctl -u fan-control.service --since "1 hour ago" | grep "SET:"
+journalctl -t fan-control --since "1 hour ago" | grep "SET:"
 
 # State changes (last 24 hours)
-journalctl -u fan-control.service --since "24 hours ago" | grep "STATE:"
+journalctl -t fan-control --since "24 hours ago" | grep "STATE:"
 ```
 
 ---
@@ -634,7 +648,7 @@ If you're still experiencing issues:
 1. **Gather diagnostic information**:
    ```bash
    # Save complete logs
-   journalctl -u fan-control.service --since "1 hour ago" > fan-control-logs.txt
+   journalctl -t fan-control --since "1 hour ago" > fan-control-logs.txt
 
    # Save configuration
    cat /data/fan-control/config > fan-control-config.txt

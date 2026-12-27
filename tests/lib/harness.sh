@@ -193,7 +193,9 @@ run_loops() {
     local target
     local elapsed=0
     target=$(($(cat "$SANDBOX/steps") + count))
-    echo "$target" >"$SANDBOX/steps"
+    # The sleep stub can read this file at any moment, so it must never be empty.
+    echo "$target" >"$SANDBOX/steps.tmp"
+    mv -f "$SANDBOX/steps.tmp" "$SANDBOX/steps"
     while (($(wc -l <"$SANDBOX/ticks") < target + 1)); do
         if ((elapsed >= 600)); then
             echo "TIMEOUT: run_loops ${count} after 30s" >&2

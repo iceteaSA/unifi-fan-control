@@ -235,9 +235,11 @@ STATUS: State=EMERGENCY | PWM=255 | Temp=86℃
 
 View logs with:
 ```bash
-journalctl -u fan-control.service -f          # Live monitoring
-journalctl -u fan-control.service --since "10 minutes ago"  # Recent history
+journalctl -t fan-control -f          # Live monitoring
+journalctl -t fan-control --since "10 minutes ago"  # Recent history
 ```
+
+`journalctl -u fan-control.service` does not show all of these lines.
 
 ### Status Line for an Outside Watch
 
@@ -332,7 +334,7 @@ systemctl restart fan-control.service  # Apply config changes
 
 ```bash
 cat /data/fan-control/VERSION
-journalctl -u fan-control.service | grep starting | tail -1
+journalctl -t fan-control | grep starting | tail -1
 # CONFIG: fan-control v1.1.1 starting
 ```
 

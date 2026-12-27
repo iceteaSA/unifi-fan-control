@@ -630,4 +630,4 @@ if ((UNVERIFIED_RELEASE)); then
     echo "WARNING: Installed v$RESOLVED_VERSION without SHA256 verification"
 fi
 echo "Configuration: nano $INSTALL_DIR/config"
-echo "Status check: journalctl -u fan-control.service -f"
+echo "Status check: journalctl -t fan-control -f"

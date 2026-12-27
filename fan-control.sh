@@ -43,6 +43,48 @@ DEFAULT_DRIVE_MIN_TEMP=50
 DEFAULT_DRIVE_MAX_TEMP=70
 DEFAULT_DRIVE_CHECK_INTERVAL=60
 
+###[ LOGGING ]##################################################################
+# The unit permits 10,000 lines a day, and after that journald drops each line. So the
+# lines that can come again and again have a limit for each hour and group:
+#   loop: readings and speeds, state: state changes, device: trouble with fans and drives
+# With 72 STATUS lines at CHECK_INTERVAL=5, 60 lines about failed CPU reads and some
+# rare lines, this stays below 10,000 a day. A drive that is gone is always logged.
+declare -A LOG_LIMITS=([loop]=180 [state]=40 [device]=40)
+declare -A LOG_COUNTS=()
+declare -A LOG_WINDOWS=() # Uptime at the start of the hour of each group
+
+# Seconds since the boot. A clock that jumps back must not stop the drive checks.
+read_uptime() {
+    local uptime
+    if ! read -r uptime _ 2>/dev/null <"$UPTIME_FILE"; then
+        uptime=$SECONDS
+    fi
+    UPTIME_NOW=${uptime%%.*}
+}
+
+# MUST be called directly, never via $(...) — the counts must persist in the parent shell.
+log_limited() {
+    local group=$1
+    local message=$2
+    local limit=${LOG_LIMITS[$group]}
+    local window=${LOG_WINDOWS[$group]:-}
+    local count=${LOG_COUNTS[$group]:-0}
+
+    read_uptime
+    if [[ -z "$window" ]] || ((UPTIME_NOW - window >= 3600)); then
+        LOG_WINDOWS[$group]=$UPTIME_NOW
+        count=0
+    fi
+    ((count < limit)) || return 0
+
+    count=$((count + 1))
+    LOG_COUNTS[$group]=$count
+    if ((count == limit)); then
+        message+=" - no more lines of this kind for up to 1 hour"
+    fi
+    logger -t fan-control "$message"
+}
+
 ###[ SAFE SPEED ]###############################################################
 # Fan speed when the need for cooling is not known: the middle of the PWM range
 SAFE_PWM=$(((DEFAULT_MIN_PWM + DEFAULT_MAX_PWM) / 2))
@@ -56,7 +98,7 @@ set_manual_mode() {
 
     mode=$(cat "$enable_file" 2>/dev/null) || return
     if [[ "$mode" != "1" ]] && echo 1 2>/dev/null >"$enable_file"; then
-        logger -t fan-control "DETECT: ${enable_file} was ${mode}, set to 1 (manual mode)"
+        log_limited device "DETECT: ${enable_file} was ${mode}, set to 1 (manual mode)"
     fi
 }
 
@@ -283,7 +325,7 @@ if [ ${#missing_params[@]} -gt 0 ]; then
         # Add each missing parameter
         update_failed=false
         for i in "${!missing_params[@]}"; do
-            if ! echo "${missing_params[$i]}=${missing_values[$i]}        ${missing_comments[$i]}" >>"$temp_config" 2>/dev/null; then
+            if ! echo "${missing_params[$i]}=${missing_values[$i]}        ${missing_comments[$i]}" 2>/dev/null >>"$temp_config"; then
                 logger -t fan-control "ERROR: Failed to add parameter ${missing_params[$i]} to config file"
                 update_failed=true
                 break
@@ -598,7 +640,9 @@ detect_pwm_devices() {
     # Strategy 2: if no class-level pwm files found, resolve via raw device paths
     # Needed for UDM-SE where adt7475 driver does not expose pwm in the class dir
     if [[ ${#candidates[@]} -eq 0 ]]; then
-        logger -t fan-control "DETECT: No pwm in hwmon class dirs, falling back to raw device paths"
+        if [[ "$is_initial_detection" == true ]]; then
+            logger -t fan-control "DETECT: No pwm in hwmon class dirs, falling back to raw device paths"
+        fi
         for hwmon_dir in "$HWMON_BASE"/hwmon*; do
             local dev_path
             dev_path=$(readlink -f "$hwmon_dir/device" 2>/dev/null) || continue
@@ -635,16 +679,16 @@ detect_pwm_devices() {
         local current_val
         if ! current_val=$(cat "$pwm_file" 2>/dev/null); then
             if [[ "${PWM_DEVICE_STATUS[$pwm_file]:-}" != "excluded" ]]; then
-                logger -t fan-control "DETECT: ${pwm_file} unavailable, excluding"
+                log_limited device "DETECT: ${pwm_file} unavailable, excluding"
                 devices_changed=true
             fi
             PWM_DEVICE_STATUS["$pwm_file"]="excluded"
             continue
         fi
         set_manual_mode "$pwm_file"
-        if ! echo "$current_val" >"$pwm_file" 2>/dev/null; then
+        if ! echo "$current_val" 2>/dev/null >"$pwm_file"; then
             if [[ "${PWM_DEVICE_STATUS[$pwm_file]:-}" != "excluded" ]]; then
-                logger -t fan-control "DETECT: ${pwm_file} unavailable, excluding"
+                log_limited device "DETECT: ${pwm_file} unavailable, excluding"
                 devices_changed=true
             fi
             PWM_DEVICE_STATUS["$pwm_file"]="excluded"
@@ -674,8 +718,8 @@ detect_pwm_devices() {
         # seconds clears the measured one-second RPM registration point without
         # waiting for the six-second settling time.
         for pwm_file in "${writable[@]}"; do
-            if ! echo "$MAX_PWM" >"$pwm_file" 2>/dev/null; then
-                logger -t fan-control "DETECT: ${pwm_file} unavailable, excluding"
+            if ! echo "$MAX_PWM" 2>/dev/null >"$pwm_file"; then
+                log_limited device "DETECT: ${pwm_file} unavailable, excluding"
                 PWM_DEVICE_STATUS["$pwm_file"]="excluded"
             fi
         done
@@ -696,11 +740,11 @@ detect_pwm_devices() {
         [[ -f "$fan_input" ]] && rpm=$(cat "$fan_input" 2>/dev/null || echo 0)
 
         if [[ "${PWM_DEVICE_STATUS[$pwm_file]:-}" == "excluded" ]]; then
-            logger -t fan-control "DETECT: ${pwm_file} writable again, including"
+            log_limited device "DETECT: ${pwm_file} writable again, including"
             devices_changed=true
             if ((LAST_PWM >= 0)); then
-                if ! echo "$LAST_PWM" >"$pwm_file" 2>/dev/null; then
-                    logger -t fan-control "ERROR: Failed to restore PWM device $pwm_file after detection"
+                if ! echo "$LAST_PWM" 2>/dev/null >"$pwm_file"; then
+                    log_limited device "ERROR: Failed to restore PWM device $pwm_file after detection"
                     PWM_DEVICE_STATUS["$pwm_file"]="excluded"
                     continue
                 fi
@@ -723,7 +767,7 @@ detect_pwm_devices() {
             logger -t fan-control "FATAL: No writable PWM devices found"
             exit 1
         fi
-        logger -t fan-control "ERROR: No writable PWM devices found during periodic detection"
+        log_limited device "ERROR: No writable PWM devices found during periodic detection"
     fi
 
     if [[ ${#previous_devices[@]} -ne ${#FAN_PWM_DEVICES[@]} ]]; then
@@ -738,7 +782,7 @@ detect_pwm_devices() {
     fi
 
     if [[ "$is_initial_detection" == true || "$devices_changed" == true ]]; then
-        logger -t fan-control "DETECT: Controlling ${#FAN_PWM_DEVICES[@]} fan(s): ${FAN_PWM_DEVICES[*]}"
+        log_limited device "DETECT: Controlling ${#FAN_PWM_DEVICES[@]} fan(s): ${FAN_PWM_DEVICES[*]}"
     fi
     PWM_DETECTION_INITIALIZED=true
 }
@@ -759,7 +803,7 @@ else
         exit 1
     }
     set_manual_mode "$FAN_PWM_DEVICE"
-    if ! echo "$_current_val" >"$FAN_PWM_DEVICE" 2>/dev/null; then
+    if ! echo "$_current_val" 2>/dev/null >"$FAN_PWM_DEVICE"; then
         logger -t fan-control "FATAL: PWM device $FAN_PWM_DEVICE not writable"
         exit 1
     fi
@@ -844,6 +888,7 @@ DRIVE_CHECKS_WITHOUT_READING=0 # Consecutive checks in which no drive gave a rea
 DRIVE_FAILSAFE_CHECKS=3
 MIN_VALID_TEMP=5 # A lower reading (°C) is a broken sensor: such sensors answer 0
 LOG_TEMP_CHANGE_THRESHOLD=2
+LOG_SPEED_CHANGE_THRESHOLD=5 # For CALC and DEADBAND: a SET line shows each speed change
 LAST_LOGGED_RAW_TEMP=""
 LAST_LOGGED_SMOOTHED_TEMP=""
 LAST_LOGGED_RAW_SMOOTH_DELTA=""
@@ -857,11 +902,11 @@ atomic_write_file() {
     local content="$2"
     local temp_file="${target_file}.tmp"
 
-    if ! echo "$content" >"$temp_file" 2>/dev/null; then
-        logger -t fan-control "ERROR: Failed to write to temporary file for $target_file"
+    if ! echo "$content" 2>/dev/null >"$temp_file"; then
+        log_limited device "ERROR: Failed to write to temporary file for $target_file"
         return 1
     elif ! mv "$temp_file" "$target_file" 2>/dev/null; then
-        logger -t fan-control "ERROR: Failed to update file $target_file"
+        log_limited device "ERROR: Failed to update file $target_file"
         rm -f "$temp_file" 2>/dev/null # Clean up the temporary file
         return 1
     fi
@@ -908,6 +953,7 @@ fi
 has_meaningful_temp_change() {
     local current_temp=$1
     local last_logged_temp=$2
+    local threshold=${3:-$LOG_TEMP_CHANGE_THRESHOLD}
 
     if [[ -z "$last_logged_temp" ]]; then
         return 0
@@ -918,7 +964,7 @@ has_meaningful_temp_change() {
         temp_delta=$((-temp_delta))
     fi
 
-    if ((temp_delta >= LOG_TEMP_CHANGE_THRESHOLD)); then
+    if ((temp_delta >= threshold)); then
         return 0
     fi
     return 1
@@ -996,7 +1042,7 @@ get_smoothed_temp() {
     # Safety check: If raw and smoothed temps differ by more than 20°C, reset smoothed temp
     local temp_diff=$((raw_temp - SMOOTHED_TEMP))
     if ((${temp_diff#-} > 20)); then
-        logger -t fan-control "ALERT: Large temp difference detected (${temp_diff}°C) - resetting smoothed temp"
+        log_limited state "ALERT: Large temp difference detected (${temp_diff}°C) - resetting smoothed temp"
         SMOOTHED_TEMP=$raw_temp
         SMOOTHED_EXACT=$raw_temp
     fi
@@ -1030,7 +1076,7 @@ get_smoothed_temp() {
     if has_meaningful_temp_change "$raw_temp" "$LAST_LOGGED_RAW_TEMP" ||
         has_meaningful_temp_change "$SMOOTHED_TEMP" "$LAST_LOGGED_SMOOTHED_TEMP" ||
         [[ "$smoothing_progress" == true ]]; then
-        logger -t fan-control "$temp_log"
+        log_limited loop "$temp_log"
         LAST_LOGGED_RAW_TEMP=$raw_temp
         LAST_LOGGED_SMOOTHED_TEMP=$SMOOTHED_TEMP
         LAST_LOGGED_RAW_SMOOTH_DELTA=$raw_smooth_delta
@@ -1078,19 +1124,20 @@ log_calculation() {
     fi
 
     local calc_log="CALC: temp_diff=${temp_diff}°C | range=${temp_range}°C | speed=${speed}pwm"
-    if has_meaningful_temp_change "$avg_temp" "$LAST_LOGGED_CALC_TEMP"; then
-        logger -t fan-control "$calc_log"
+    if has_meaningful_temp_change "$avg_temp" "$LAST_LOGGED_CALC_TEMP" "$LOG_SPEED_CHANGE_THRESHOLD"; then
+        log_limited loop "$calc_log"
         LAST_LOGGED_CALC_TEMP=$avg_temp
     fi
 }
 
-# Seconds since the boot. A clock that jumps back must not stop the drive checks.
-read_uptime() {
-    local uptime
-    if ! read -r uptime _ 2>/dev/null <"$UPTIME_FILE"; then
-        uptime=$SECONDS
+log_deadband() {
+    local avg_temp=$1
+    local message=$2
+
+    if has_meaningful_temp_change "$avg_temp" "$LAST_LOGGED_DEADBAND_TEMP" "$LOG_SPEED_CHANGE_THRESHOLD"; then
+        log_limited loop "DEADBAND:  $message"
+        LAST_LOGGED_DEADBAND_TEMP=$avg_temp
     fi
-    UPTIME_NOW=${uptime%%.*}
 }
 
 json_number() {
@@ -1338,10 +1385,10 @@ update_drive_temperature() {
                 if [[ "$DRIVE_WARNING_TEMP" =~ ^[0-9]+$ ]]; then
                     warning_temp_display="${DRIVE_WARNING_TEMP}°C"
                 fi
-                logger -t fan-control "DRIVE: Detected ${device} via ${DRIVE_METHODS[$index]} | Temp=${DRIVE_READ_TEMP}°C | wctemp=${warning_temp_display}"
+                log_limited device "DRIVE: Detected ${device} via ${DRIVE_METHODS[$index]} | Temp=${DRIVE_READ_TEMP}°C | wctemp=${warning_temp_display}"
             fi
             if [[ "${DRIVE_READ_FAILURE_LOGGED[$index]}" = true ]]; then
-                logger -t fan-control "DRIVE: ${device} read recovered"
+                log_limited device "DRIVE: ${device} read recovered"
             fi
             DRIVE_READ_FAILURE_LOGGED[index]=false
             DRIVE_LAST_GOOD_TEMPS[index]=$DRIVE_READ_TEMP
@@ -1362,13 +1409,13 @@ update_drive_temperature() {
         if [[ "$drive_read_ok" = false ]]; then
             if [[ -z "$last_good_temp" || ! -e "$device" ]]; then
                 if [[ "${DRIVE_READ_FAILURE_LOGGED[$index]}" = false ]]; then
-                    logger -t fan-control "DRIVE: ${device} read failed; excluding it from floor"
+                    log_limited device "DRIVE: ${device} read failed; excluding it from floor"
                     DRIVE_READ_FAILURE_LOGGED[index]=true
                 fi
                 continue
             fi
             if [[ "${DRIVE_READ_FAILURE_LOGGED[$index]}" = false ]]; then
-                logger -t fan-control "DRIVE: ${device} read failed; keeping its last good temperature ${last_good_temp}°C"
+                log_limited device "DRIVE: ${device} read failed; keeping its last good temperature ${last_good_temp}°C"
                 DRIVE_READ_FAILURE_LOGGED[index]=true
             fi
         fi
@@ -1397,7 +1444,7 @@ update_drive_temperature() {
             DRIVE_PWM_FLOOR=$previous_floor
             DRIVE_FLOOR_DEVICE=""
         elif [[ "$DRIVE_FLOOR_DEVICE" != "$DRIVE_LAST_FLOOR_DEVICE" || "$DRIVE_TEMP" -ne "$DRIVE_LAST_FLOOR_TEMP" || "$DRIVE_PWM_FLOOR" -ne "$DRIVE_LAST_FLOOR_PWM" ]]; then
-            logger -t fan-control "DRIVE: ${DRIVE_FLOOR_DEVICE} drives floor | Temp=${DRIVE_TEMP}°C | Floor=${DRIVE_PWM_FLOOR}pwm"
+            log_limited loop "DRIVE: ${DRIVE_FLOOR_DEVICE} drives floor | Temp=${DRIVE_TEMP}°C | Floor=${DRIVE_PWM_FLOOR}pwm"
             DRIVE_LAST_FLOOR_DEVICE=$DRIVE_FLOOR_DEVICE
             DRIVE_LAST_FLOOR_TEMP=$DRIVE_TEMP
             DRIVE_LAST_FLOOR_PWM=$DRIVE_PWM_FLOOR
@@ -1415,7 +1462,7 @@ update_drive_temperature() {
         DRIVE_PWM_FLOOR=0
         DRIVE_FLOOR_DEVICE=""
         if [[ "$DRIVE_ALL_READ_FAILURE_LOGGED" = false ]]; then
-            logger -t fan-control "DRIVE: All cached drives unreadable; floor disabled"
+            log_limited device "DRIVE: All cached drives unreadable; floor disabled"
             DRIVE_ALL_READ_FAILURE_LOGGED=true
         fi
     fi
@@ -1425,7 +1472,7 @@ update_drive_temperature() {
             DRIVE_PWM_FLOOR=$SAFE_PWM
         fi
         if ((DRIVE_CHECKS_WITHOUT_READING == DRIVE_FAILSAFE_CHECKS)); then
-            logger -t fan-control "DRIVE: No drive gave a reading in ${DRIVE_FAILSAFE_CHECKS} checks; floor is at least ${SAFE_PWM}pwm"
+            log_limited device "DRIVE: No drive gave a reading in ${DRIVE_FAILSAFE_CHECKS} checks; floor is at least ${SAFE_PWM}pwm"
         fi
     fi
 }
@@ -1478,16 +1525,16 @@ set_fan_speed() {
         # (e.g., setting 50 might result in ~48, or 100 might result in ~92)
         local write_ok=true
         for pwm_dev in "${FAN_PWM_DEVICES[@]}"; do
-            if ! echo "$new_speed" >"$pwm_dev" 2>/dev/null; then
-                logger -t fan-control "ERROR: Failed to write to PWM device $pwm_dev"
+            if ! echo "$new_speed" 2>/dev/null >"$pwm_dev"; then
+                log_limited device "ERROR: Failed to write to PWM device $pwm_dev"
                 if [[ ! -e "$pwm_dev" ]]; then
-                    logger -t fan-control "FATAL: PWM device $pwm_dev no longer exists"
+                    log_limited device "FATAL: PWM device $pwm_dev no longer exists"
                 fi
                 write_ok=false
             fi
         done
         if [[ "$write_ok" = true ]]; then
-            logger -t fan-control "SET: ${LAST_PWM}→${new_speed}pwm | Reason: ${reason}"
+            log_limited loop "SET: ${LAST_PWM}→${new_speed}pwm | Reason: ${reason}"
             LAST_PWM=$new_speed
             LAST_AVG_TEMP=$current_temp # Reset deadband tracking on change
         fi
@@ -1502,7 +1549,7 @@ set_fan_speed() {
                 optimal=$(cat "$OPTIMAL_PWM_FILE" 2>/dev/null || echo "$MIN_PWM")
                 # Validate optimal PWM value
                 if ! [[ "$optimal" =~ ^[0-9]+$ ]] || ((optimal < MIN_PWM || optimal > MAX_PWM)); then
-                    logger -t fan-control "WARNING: Invalid optimal PWM value: ${optimal}, using MIN_PWM"
+                    log_limited device "WARNING: Invalid optimal PWM value: ${optimal}, using MIN_PWM"
                     optimal=$MIN_PWM
                 fi
                 local original_optimal=$optimal
@@ -1585,10 +1632,10 @@ update_fan_state() {
     # limits (the OFF-state override in set_fan_speed would force 0).
     if ((TEMP_READ_FAILURES >= 3)); then
         if ((LAST_PWM != MAX_PWM)); then
-            logger -t fan-control "ALERT: Sensor fail-safe active (${TEMP_READ_FAILURES} consecutive read failures) - forcing MAX_PWM"
+            log_limited state "ALERT: Sensor fail-safe active (${TEMP_READ_FAILURES} consecutive read failures) - forcing MAX_PWM"
         fi
         for pwm_dev in "${FAN_PWM_DEVICES[@]}"; do
-            echo "$MAX_PWM" >"$pwm_dev" 2>/dev/null
+            echo "$MAX_PWM" 2>/dev/null >"$pwm_dev"
         done
         LAST_PWM=$MAX_PWM
         WANTED_PWM=$MAX_PWM
@@ -1646,7 +1693,7 @@ update_fan_state() {
                 else
                     local remaining=$((TAPER_DURATION - (now - TAPER_START)))
                     if [[ "$((remaining / 60))" != "$LAST_LOGGED_TAPER_MINS" ]]; then
-                        logger -t fan-control "TAPER: Remaining $((remaining / 60))m | Current: ${avg_temp}°C"
+                        log_limited loop "TAPER: Remaining $((remaining / 60))m | Current: ${avg_temp}°C"
                         LAST_LOGGED_TAPER_MINS=$((remaining / 60))
                     fi
                     set_fan_speed "$MIN_PWM"
@@ -1663,7 +1710,7 @@ update_fan_state() {
                 else
                     local temp_delta=$((avg_temp - LAST_AVG_TEMP))
                     if ((${temp_delta#-} > DEADBAND)); then
-                        logger -t fan-control "DEADBAND:  DELTA=${temp_delta}°C | THRESHOLD=${DEADBAND}°C"
+                        log_deadband "$avg_temp" "DELTA=${temp_delta}°C | THRESHOLD=${DEADBAND}°C"
                         local speed
                         speed=$(calculate_speed "$avg_temp")
                         log_calculation "$avg_temp" "$speed"
@@ -1674,7 +1721,7 @@ update_fan_state() {
                         target_speed=$(calculate_speed "$avg_temp")
                         log_calculation "$avg_temp" "$target_speed"
                         if ((LAST_PWM < target_speed)); then
-                            logger -t fan-control "DEADBAND:  Forcing adjustment (current ${LAST_PWM}pwm < target ${target_speed}pwm)"
+                            log_deadband "$avg_temp" "Forcing adjustment (current ${LAST_PWM}pwm < target ${target_speed}pwm)"
                             set_fan_speed "$target_speed"
                         elif ((LAST_PWM < DRIVE_PWM_FLOOR)); then
                             # A drive can become hot while the CPU stays steady.
@@ -1685,11 +1732,7 @@ update_fan_state() {
                             # higher, so that a flutter of 1°C does not move the fan.
                             set_fan_speed "$(calculate_speed "$((avg_temp + (DEADBAND > 0 ? DEADBAND : 1)))")"
                         else
-                            local deadband_log="DEADBAND:  No change | DELTA=${temp_delta}°C"
-                            if has_meaningful_temp_change "$avg_temp" "$LAST_LOGGED_DEADBAND_TEMP"; then
-                                logger -t fan-control "$deadband_log"
-                                LAST_LOGGED_DEADBAND_TEMP=$avg_temp
-                            fi
+                            log_deadband "$avg_temp" "No change | DELTA=${temp_delta}°C"
                         fi
                     fi
                 fi
@@ -1697,7 +1740,7 @@ update_fan_state() {
         esac
     fi
 
-    [[ -n "$state_transition" ]] && logger -t fan-control "STATE: ${state_transition}"
+    [[ -n "$state_transition" ]] && log_limited state "STATE: ${state_transition}"
 }
 
 ###[ MAIN EXECUTION ]##########################################################
