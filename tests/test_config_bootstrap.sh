@@ -168,10 +168,10 @@ MAX_PWM=255
 MIN_TEMP=60
 MAX_TEMP=85
 HYSTERESIS=5
-CHECK_INTERVAL=15
+CHECK_INTERVAL=04000000000000000000005
 TAPER_MINS=90
 FAN_PWM_AUTODETECT=true
-FAN_PWM_DEVICE="$SANDBOX/hwmon/hwmon0/pwm1"
+FAN_PWM_DEVICE="/sys/class/hwmon/hwmon0/pwm1"
 OPTIMAL_PWM_FILE="$SANDBOX/optimal_pwm"
 MAX_PWM_STEP=25
 DEADBAND=1
@@ -180,17 +180,65 @@ LEARNING_RATE=5
 DRIVE_TEMP_ENABLED=auto
 DRIVE_MIN_TEMP=50
 DRIVE_MAX_TEMP=70
-DRIVE_CHECK_INTERVAL=60
+DRIVE_CHECK_INTERVAL=18446744073709551631
 EOF
 
 start_daemon
-for param in MIN_PWM MAX_PWM MIN_TEMP MAX_TEMP HYSTERESIS CHECK_INTERVAL TAPER_MINS FAN_PWM_AUTODETECT FAN_PWM_DEVICE OPTIMAL_PWM_FILE MAX_PWM_STEP DEADBAND ALPHA LEARNING_RATE DRIVE_TEMP_ENABLED DRIVE_MIN_TEMP DRIVE_MAX_TEMP DRIVE_CHECK_INTERVAL; do
+grep -q '^CHECK_INTERVAL=15[[:space:]]' "$SANDBOX/config" || fail "oversized CHECK_INTERVAL did not fall back to 15"
+grep -q '^DRIVE_CHECK_INTERVAL=60$' "$SANDBOX/config" || fail "oversized DRIVE_CHECK_INTERVAL did not fall back to 60"
+grep -q 'CONFIG: Invalid CHECK_INTERVAL value: 04000000000000000000005 ' "$SANDBOX/syslog" || fail "oversized CHECK_INTERVAL was not logged"
+grep -q 'CONFIG: Invalid DRIVE_CHECK_INTERVAL value: 18446744073709551631 ' "$SANDBOX/syslog" || fail "oversized DRIVE_CHECK_INTERVAL was not logged"
+for param in "${required_params[@]}"; do
     grep -q "^${param}=" "$SANDBOX/config" || fail "corrected-value rewrite removed ${param}"
 done
 
-echo "  ✓ Scenario ${scenario}: Corrected-value rewrite preserves all 18 parameters"
+echo "  ✓ Scenario ${scenario}: Oversized values use defaults and the rewrite keeps all 18 parameters"
 
 stop_daemon
 cleanup_sandbox
+
+# ── Scenario 6: decimal limits at a 95 °C startup ────────────────────────────
+scenario=$((scenario + 1))
+setup_sandbox
+
+cat >"$SANDBOX/config" <<'EOF'
+MIN_TEMP=060
+MAX_TEMP=090
+MIN_PWM=000000000000000000100
+DEADBAND=000
+EOF
+echo "95" >"$SANDBOX/cputemp"
+
+start_daemon
+daemon_alive || fail "daemon exited with MAX_TEMP=090 on a hot start"
+grep -q 'Config: MIN=60°C, MAX=90°C' "$SANDBOX/syslog" || fail "padded temperature limits were not read as decimal"
+grep -q 'STATUS: State=EMERGENCY' "$SANDBOX/syslog" || fail "daemon did not enter emergency state"
+assert_eq "$(get_pwm)" "255" "PWM on a hot start with MAX_TEMP=090: "
+if grep -q 'CONFIG: Invalid' "$SANDBOX/syslog"; then
+    fail "a valid padded value was rejected"
+fi
+
+stop_daemon
+echo 0 >"$SANDBOX/hwmon/hwmon0/pwm1"
+bash "$FAN_CONTROL_SCRIPT" --safe-speed
+assert_eq "$(get_pwm)" "177" "safe speed with padded MIN_PWM=100: "
+cleanup_sandbox
+
+echo "  ✓ Scenario ${scenario}: Leading zeros are decimal and the hot start reaches full speed"
+
+# ── Scenario 7: both interval limits apply to values that fit the digit check ─
+scenario=$((scenario + 1))
+for interval in 61 4; do
+    setup_sandbox
+    echo "CHECK_INTERVAL=$interval" >"$SANDBOX/config"
+
+    start_daemon
+    grep -Eq '^CHECK_INTERVAL=15([[:space:]]|$)' "$SANDBOX/config" || fail "CHECK_INTERVAL=$interval did not fall back to 15"
+    grep -Fq "CONFIG: Invalid CHECK_INTERVAL value: $interval (" "$SANDBOX/syslog" || fail "CHECK_INTERVAL=$interval was not logged"
+
+    stop_daemon
+    cleanup_sandbox
+done
+echo "  ✓ Scenario ${scenario}: Values above and below the interval limits use the default"
 
 echo "  All ${scenario} config bootstrap scenarios passed."
