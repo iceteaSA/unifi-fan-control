@@ -56,6 +56,6 @@ Measured on a UCG-Max: **bash 5.1.4 · GNU tar 1.34 (`/bin/tar`) · jq 1.6 · cu
 
 ## Conventions
 
-- Commits: conventional-commit style (`feat:`, `fix:`, `docs:`, `refactor:`), imperative, ≤72-char subject. Branches: `feature/`, `fix/`, `docs/`, `refactor/`, `ci/` prefixes.
+- Commits: conventional-commit style (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`), imperative, ≤72-char subject. Each `feat:` or `fix:` on `main` makes a new public release, and its subject goes into the changelog for users. So use `test:` for a repair of a test. Branches: `feature/`, `fix/`, `docs/`, `refactor/`, `ci/` prefixes.
 - Docs that must stay in sync with code changes: README.md (config table, features), TROUBLESHOOTING.md (known issues), CHANGELOG.md (Keep a Changelog format).
 - PRs use `.github/PULL_REQUEST_TEMPLATE.md`.

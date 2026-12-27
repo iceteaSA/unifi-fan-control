@@ -7,7 +7,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
-trap teardown_sandbox EXIT
 
 declare -i scenario=0
 
@@ -25,6 +24,7 @@ while [[ -e "$SANDBOX/hang_$tool" ]]; do
 done
 if [[ -e "$SANDBOX/child_$tool" ]]; then
     /bin/sleep 47 &
+    echo "\$!" >>"$SANDBOX/children"
 fi
 exec "$SANDBOX/bin/$tool.real" "\$@"
 STUB
@@ -50,12 +50,40 @@ begin() {
     echo "45" >"$SANDBOX/cputemp"
 }
 
-finish() {
+cleanup_scenario() {
+    # The fake kill also blocks the harness from stopping the daemon. Let the
+    # simulated readers return before the harness waits for the daemon to stop.
     unset -f kill
-    rm -f "$SANDBOX"/hang_* "$SANDBOX"/child_*
-    stop_daemon
+    if [[ -d "$SANDBOX" ]]; then
+        rm -f "$SANDBOX"/hang_* "$SANDBOX"/child_*
+    fi
     cleanup_sandbox
+}
+
+teardown_reader_test() {
+    local status=$?
+    cleanup_scenario
+    exit "$status"
+}
+trap teardown_reader_test EXIT
+
+finish() {
+    cleanup_scenario
     echo "  ✓ Scenario ${scenario}: $1"
+}
+
+# The daemon ends the child of a good read. Its next read fails while the child is
+# still there. On a device, a minute is between two reads of a drive, but here only
+# some milliseconds. Without this wait, a busy test host gives a failed read.
+wait_for_end_of_children() {
+    local pid try
+    while read -r pid; do
+        for ((try = 0; try < 200; try++)); do
+            kill -0 "$pid" 2>/dev/null || continue 2
+            /bin/sleep 0.05
+        done
+        fail "the child ${pid} of a tool is still there after 10s"
+    done <"$SANDBOX/children"
 }
 
 count_starts() {
@@ -97,12 +125,18 @@ begin
 touch "$FAN_CONTROL_DRIVE_DEV_DIR/sda"
 echo '{"temperature":{"current":57}}' >"$SANDBOX/smartctl_response"
 make_tool_hang_on_request smartctl
+rm "$SANDBOX/free_run" # Only run_loops starts a loop
 start_daemon
+run_loops 0
 wait_for_file_value "$SANDBOX/hwmon/hwmon0/pwm1" 148 10
 touch "$SANDBOX/child_smartctl"
-/bin/sleep 0.5
-echo "90" >"$SANDBOX/cputemp"
-wait_for_log "→EMERGENCY" 15 || fail "a child that keeps the output open froze the CPU control"
+for loop in {1..8}; do
+    ((loop != 4)) || echo "90" >"$SANDBOX/cputemp"
+    run_loops 1 || fail "a child that keeps the output open stopped the loop"
+    wait_for_end_of_children
+done
+(($(wc -l <"$SANDBOX/children") >= 8)) || fail "not each read had a child"
+wait_for_log "→EMERGENCY" 1 || fail "a child that keeps the output open froze the CPU control"
 if grep -q "read failed" "$SANDBOX/syslog"; then
     fail "a good reply with a remaining child counted as a failed read"
 fi
