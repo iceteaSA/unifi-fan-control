@@ -179,7 +179,8 @@ fi
 # At a high speed, the pause has steps of one second. The last step is the loop.
 seconds=\$1
 if [[ "\$1" == "1" ]]; then
-    seconds=\$(sed -n 's/^CHECK_INTERVAL=\([0-9]*\).*/\1/p' "$SANDBOX/config" | tail -n 1)
+    seconds=\$(sed -n 's/^CHECK_INTERVAL=\([0-9]*\).*/\1/p' "$SANDBOX/config" 2>/dev/null | tail -n 1)
+    [[ -n "\$seconds" ]] || exit 0 # The sandbox is gone
     echo step >>"$SANDBOX/pause_steps"
     ((\$(wc -l <"$SANDBOX/pause_steps") >= seconds)) || exit 0
     : >"$SANDBOX/pause_steps"
