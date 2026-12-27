@@ -92,19 +92,19 @@ The UCG Max Fan Control system is designed with security and safety in mind:
 1. **Regular log review**:
    ```bash
    # Check for errors or anomalies
-   journalctl -u fan-control.service | grep -E "ERROR|FATAL|ALERT"
+   journalctl -t fan-control | grep -E "ERROR|FATAL|ALERT"
    ```
 
 2. **Monitor temperature trends**:
    ```bash
    # Ensure temperatures stay in safe ranges
-   journalctl -u fan-control.service -f | grep "TEMP:"
+   journalctl -t fan-control -f | grep "TEMP:"
    ```
 
 3. **Verify state transitions**:
    ```bash
    # Check for unexpected state changes
-   journalctl -u fan-control.service | grep "STATE:"
+   journalctl -t fan-control | grep "STATE:"
    ```
 
 ## Known Security Considerations
@@ -246,19 +246,19 @@ Users can monitor all fan control operations via systemd journal:
 
 ```bash
 # Complete audit trail
-journalctl -u fan-control.service
+journalctl -t fan-control
 
 # All configuration changes
-journalctl -u fan-control.service | grep "CONFIG:"
+journalctl -t fan-control | grep "CONFIG:"
 
 # All state changes
-journalctl -u fan-control.service | grep "STATE:"
+journalctl -t fan-control | grep "STATE:"
 
 # All PWM changes
-journalctl -u fan-control.service | grep "SET:"
+journalctl -t fan-control | grep "SET:"
 
 # All errors
-journalctl -u fan-control.service | grep "ERROR:"
+journalctl -t fan-control | grep "ERROR:"
 ```
 
 ## Security Checklist for Users

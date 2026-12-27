@@ -275,9 +275,9 @@ ubnt-systool cputemp
 journalctl -t fan-control -n 20 | grep "TEMP:"
 ```
 
-`TEMP:` is logged when the raw or smoothed value changes. A quiet `TEMP:`
-stream is normal at a stable temperature; `STATUS:` remains the heartbeat and
-is written every 10 control cycles.
+`TEMP:` is logged when the raw or smoothed value changes. It is quiet at a stable
+temperature, and also during a pause of the log limit. Use `STATUS:` for the current
+value. The script writes it every 10 control cycles.
 
 **Common causes**:
 
@@ -548,7 +548,15 @@ journalctl -t fan-control --since "1 hour ago" | wc -l
 
 **Note**: The service can write 10,000 lines each day. After that, the system drops its messages.
 
-The script writes at most 200 lines each hour of the kinds `TEMP:`, `CALC:`, `DEADBAND:`, `TAPER:` and `SET:`. The last one says `no more lines of this kind for up to 1 hour`. The fans still react during that time, and all other lines still come.
+Thus the script limits the messages that can repeat, for about one hour at a time:
+
+| Messages | Limit |
+|---|---|
+| Readings and speeds: `TEMP:`, `CALC:`, `DEADBAND:`, `TAPER:`, `SET:`, and the drive floor | 180 |
+| State changes: `STATE:` and `ALERT:` | 40 |
+| Trouble with fans, drives and files | 40 |
+
+The last message before a pause says `no more lines of this kind for up to 1 hour`. The fans still react during the pause. The `STATUS:` line always comes, and also the line about a drive that is gone.
 
 **Solutions**:
 ```bash

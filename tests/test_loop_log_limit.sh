@@ -62,7 +62,7 @@ for ((i = 0; i < 230; i++)); do
     echo "$((66 + i % 2 * 12))" >"$SANDBOX/cputemp"
     run_loops 1
 done
-assert_eq "$(count_log "$LOOP_TAGS")" "200" "loop lines in the first hour: "
+assert_eq "$(count_log "$LOOP_TAGS")" "180" "loop lines in the first hour: "
 assert_eq "$(count_log "no more lines of this kind for up to 1 hour")" "1" "notes about the limit: "
 
 # The state changes and the regular status line are not in the limit.
@@ -73,11 +73,40 @@ assert_eq "$(count_log "STATE: →EMERGENCY")" "1" "emergency after the limit: "
 assert_eq "$(get_pwm)" "255" "speed after the limit: "
 run_loops 20
 (($(count_log " STATUS:") >= status + 2)) || fail "no STATUS line after the limit"
-assert_eq "$(count_log "$LOOP_TAGS")" "200" "loop lines until the next hour: "
+assert_eq "$(count_log "$LOOP_TAGS")" "180" "loop lines until the next hour: "
 echo "72" >"$SANDBOX/cputemp"
 run_loops 2
-(($(count_log "$LOOP_TAGS") > 200)) || fail "no loop lines in the next hour"
-echo "  ✓ At most 200 loop lines in one hour, and the important lines still come"
+(($(count_log "$LOOP_TAGS") > 180)) || fail "no loop lines in the next hour"
+echo "  ✓ At most 180 loop lines in one hour, and the important lines still come"
+stop_daemon
+cleanup_sandbox
+
+# ── State changes and drive failures have their own limits ───────────────────
+setup_sandbox
+use_stepped_clock
+echo "ALPHA=80" >>"$SANDBOX/config"
+echo "66" >"$SANDBOX/cputemp"
+touch "$FAN_CONTROL_DRIVE_DEV_DIR/sda"
+echo '{"temperature":{"current":40}}' >"$SANDBOX/smartctl_response"
+start_daemon
+for ((i = 0; i < 100; i++)); do
+    echo "$((66 + i % 2 * 28))" >"$SANDBOX/cputemp"
+    if ((i % 2)); then
+        echo "FAIL" >"$SANDBOX/smartctl_response"
+    else
+        echo '{"temperature":{"current":40}}' >"$SANDBOX/smartctl_response"
+    fi
+    run_loops 1
+done
+assert_eq "$(count_log " (STATE|ALERT):")" "40" "state lines in one hour: "
+lines=$(count_log " (DRIVE: .*(Detected|read)|DETECT: (Controlling|.*excluding))")
+assert_eq "$lines" "40" "device lines in one hour: "
+
+# The watch of a user reads this line, so no limit can hide it.
+rm -f "$FAN_CONTROL_DRIVE_DEV_DIR/sda"
+run_loops 12
+assert_eq "$(count_log "DRIVE: .*/sda is gone for 10 checks")" "1" "a drive that is gone, after the limit: "
+echo "  ✓ Repeated trouble has a limit, and a drive that is gone is always logged"
 stop_daemon
 cleanup_sandbox
 
