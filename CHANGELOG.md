@@ -5,6 +5,14 @@ All notable changes to the UCG Max Fan Control project will be documented in thi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.6](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.5...v1.2.6) (2026-12-27)
+
+
+### Bug Fixes
+
+* keep error texts of bash out of the log ([f0f19e1](https://github.com/iceteaSA/unifi-fan-control/commit/f0f19e11ecce434ac6148c73decced4329ead678))
+* keep the log within its daily limit ([#64](https://github.com/iceteaSA/unifi-fan-control/issues/64)) ([f0f19e1](https://github.com/iceteaSA/unifi-fan-control/commit/f0f19e11ecce434ac6148c73decced4329ead678))
+
 ## [1.2.5](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.4...v1.2.5) (2026-12-26)
 
 
