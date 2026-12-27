@@ -598,7 +598,9 @@ detect_pwm_devices() {
     # Strategy 2: if no class-level pwm files found, resolve via raw device paths
     # Needed for UDM-SE where adt7475 driver does not expose pwm in the class dir
     if [[ ${#candidates[@]} -eq 0 ]]; then
-        logger -t fan-control "DETECT: No pwm in hwmon class dirs, falling back to raw device paths"
+        if [[ "$is_initial_detection" == true ]]; then
+            logger -t fan-control "DETECT: No pwm in hwmon class dirs, falling back to raw device paths"
+        fi
         for hwmon_dir in "$HWMON_BASE"/hwmon*; do
             local dev_path
             dev_path=$(readlink -f "$hwmon_dir/device" 2>/dev/null) || continue
@@ -844,6 +846,10 @@ DRIVE_CHECKS_WITHOUT_READING=0 # Consecutive checks in which no drive gave a rea
 DRIVE_FAILSAFE_CHECKS=3
 MIN_VALID_TEMP=5 # A lower reading (°C) is a broken sensor: such sensors answer 0
 LOG_TEMP_CHANGE_THRESHOLD=2
+LOG_SPEED_CHANGE_THRESHOLD=5 # For CALC and DEADBAND: a SET line shows each speed change
+LOOP_LOG_MAX_LINES=200       # For each hour, see log_loop_line
+LOOP_LOG_LINES=0
+LOOP_LOG_WINDOW="" # Uptime at the start of the hour, empty before the first line
 LAST_LOGGED_RAW_TEMP=""
 LAST_LOGGED_SMOOTHED_TEMP=""
 LAST_LOGGED_RAW_SMOOTH_DELTA=""
@@ -904,10 +910,30 @@ else
     logger -t fan-control "INIT: No saved temp, using raw=${raw_temp}°C"
 fi
 
+# Log a line that can come in each loop. The unit limits the lines of one day, and
+# after that it drops the important lines too. MUST be called directly, never via $(...).
+log_loop_line() {
+    local message=$1
+
+    read_uptime
+    if [[ -z "$LOOP_LOG_WINDOW" ]] || ((UPTIME_NOW - LOOP_LOG_WINDOW >= 3600)); then
+        LOOP_LOG_WINDOW=$UPTIME_NOW
+        LOOP_LOG_LINES=0
+    fi
+    ((LOOP_LOG_LINES < LOOP_LOG_MAX_LINES)) || return 0
+
+    LOOP_LOG_LINES=$((LOOP_LOG_LINES + 1))
+    if ((LOOP_LOG_LINES == LOOP_LOG_MAX_LINES)); then
+        message+=" - no more lines of this kind for up to 1 hour"
+    fi
+    logger -t fan-control "$message"
+}
+
 # MUST be called directly, never via $(...) — state must persist in the parent shell.
 has_meaningful_temp_change() {
     local current_temp=$1
     local last_logged_temp=$2
+    local threshold=${3:-$LOG_TEMP_CHANGE_THRESHOLD}
 
     if [[ -z "$last_logged_temp" ]]; then
         return 0
@@ -918,7 +944,7 @@ has_meaningful_temp_change() {
         temp_delta=$((-temp_delta))
     fi
 
-    if ((temp_delta >= LOG_TEMP_CHANGE_THRESHOLD)); then
+    if ((temp_delta >= threshold)); then
         return 0
     fi
     return 1
@@ -1030,7 +1056,7 @@ get_smoothed_temp() {
     if has_meaningful_temp_change "$raw_temp" "$LAST_LOGGED_RAW_TEMP" ||
         has_meaningful_temp_change "$SMOOTHED_TEMP" "$LAST_LOGGED_SMOOTHED_TEMP" ||
         [[ "$smoothing_progress" == true ]]; then
-        logger -t fan-control "$temp_log"
+        log_loop_line "$temp_log"
         LAST_LOGGED_RAW_TEMP=$raw_temp
         LAST_LOGGED_SMOOTHED_TEMP=$SMOOTHED_TEMP
         LAST_LOGGED_RAW_SMOOTH_DELTA=$raw_smooth_delta
@@ -1078,9 +1104,19 @@ log_calculation() {
     fi
 
     local calc_log="CALC: temp_diff=${temp_diff}°C | range=${temp_range}°C | speed=${speed}pwm"
-    if has_meaningful_temp_change "$avg_temp" "$LAST_LOGGED_CALC_TEMP"; then
-        logger -t fan-control "$calc_log"
+    if has_meaningful_temp_change "$avg_temp" "$LAST_LOGGED_CALC_TEMP" "$LOG_SPEED_CHANGE_THRESHOLD"; then
+        log_loop_line "$calc_log"
         LAST_LOGGED_CALC_TEMP=$avg_temp
+    fi
+}
+
+log_deadband() {
+    local avg_temp=$1
+    local message=$2
+
+    if has_meaningful_temp_change "$avg_temp" "$LAST_LOGGED_DEADBAND_TEMP" "$LOG_SPEED_CHANGE_THRESHOLD"; then
+        log_loop_line "DEADBAND:  $message"
+        LAST_LOGGED_DEADBAND_TEMP=$avg_temp
     fi
 }
 
@@ -1487,7 +1523,7 @@ set_fan_speed() {
             fi
         done
         if [[ "$write_ok" = true ]]; then
-            logger -t fan-control "SET: ${LAST_PWM}→${new_speed}pwm | Reason: ${reason}"
+            log_loop_line "SET: ${LAST_PWM}→${new_speed}pwm | Reason: ${reason}"
             LAST_PWM=$new_speed
             LAST_AVG_TEMP=$current_temp # Reset deadband tracking on change
         fi
@@ -1646,7 +1682,7 @@ update_fan_state() {
                 else
                     local remaining=$((TAPER_DURATION - (now - TAPER_START)))
                     if [[ "$((remaining / 60))" != "$LAST_LOGGED_TAPER_MINS" ]]; then
-                        logger -t fan-control "TAPER: Remaining $((remaining / 60))m | Current: ${avg_temp}°C"
+                        log_loop_line "TAPER: Remaining $((remaining / 60))m | Current: ${avg_temp}°C"
                         LAST_LOGGED_TAPER_MINS=$((remaining / 60))
                     fi
                     set_fan_speed "$MIN_PWM"
@@ -1663,7 +1699,7 @@ update_fan_state() {
                 else
                     local temp_delta=$((avg_temp - LAST_AVG_TEMP))
                     if ((${temp_delta#-} > DEADBAND)); then
-                        logger -t fan-control "DEADBAND:  DELTA=${temp_delta}°C | THRESHOLD=${DEADBAND}°C"
+                        log_deadband "$avg_temp" "DELTA=${temp_delta}°C | THRESHOLD=${DEADBAND}°C"
                         local speed
                         speed=$(calculate_speed "$avg_temp")
                         log_calculation "$avg_temp" "$speed"
@@ -1674,7 +1710,7 @@ update_fan_state() {
                         target_speed=$(calculate_speed "$avg_temp")
                         log_calculation "$avg_temp" "$target_speed"
                         if ((LAST_PWM < target_speed)); then
-                            logger -t fan-control "DEADBAND:  Forcing adjustment (current ${LAST_PWM}pwm < target ${target_speed}pwm)"
+                            log_deadband "$avg_temp" "Forcing adjustment (current ${LAST_PWM}pwm < target ${target_speed}pwm)"
                             set_fan_speed "$target_speed"
                         elif ((LAST_PWM < DRIVE_PWM_FLOOR)); then
                             # A drive can become hot while the CPU stays steady.
@@ -1685,11 +1721,7 @@ update_fan_state() {
                             # higher, so that a flutter of 1°C does not move the fan.
                             set_fan_speed "$(calculate_speed "$((avg_temp + (DEADBAND > 0 ? DEADBAND : 1)))")"
                         else
-                            local deadband_log="DEADBAND:  No change | DELTA=${temp_delta}°C"
-                            if has_meaningful_temp_change "$avg_temp" "$LAST_LOGGED_DEADBAND_TEMP"; then
-                                logger -t fan-control "$deadband_log"
-                                LAST_LOGGED_DEADBAND_TEMP=$avg_temp
-                            fi
+                            log_deadband "$avg_temp" "No change | DELTA=${temp_delta}°C"
                         fi
                     fi
                 fi
