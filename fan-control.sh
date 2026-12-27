@@ -43,6 +43,18 @@ DEFAULT_DRIVE_MIN_TEMP=50
 DEFAULT_DRIVE_MAX_TEMP=70
 DEFAULT_DRIVE_CHECK_INTERVAL=60
 
+normalize_config_number() {
+    local -n number=$1
+    local min=$2 max=$3 decimal
+
+    # Drop leading zeros so Bash reads the value as decimal, not octal.
+    [[ "${number:-}" =~ ^0*([1-9][0-9]*|0)$ ]] || return 1
+    decimal=${BASH_REMATCH[1]}
+    # Reject too many digits before arithmetic can wrap a large value.
+    ((${#decimal} <= ${#max} && decimal >= min && decimal <= max)) || return 1
+    number=$decimal
+}
+
 ###[ LOGGING ]##################################################################
 # The unit permits 10,000 lines a day, and after that journald drops each line. So the
 # lines that can come again and again have a limit for each hour and group:
@@ -142,10 +154,6 @@ cleanup_failed_start() {
     rm -f "$PID_FILE" 2>/dev/null
 }
 
-is_pwm_value() {
-    [[ "$1" =~ ^[0-9]{1,3}$ ]] && ((10#$1 <= 255))
-}
-
 # The unit runs this after each end of the daemon, because a crash or a SIGKILL skips
 # the EXIT trap. The files of the daemon stay as they are.
 run_safe_speed_command() {
@@ -163,11 +171,9 @@ run_safe_speed_command() {
 
     # shellcheck source=/dev/null
     source "$CONFIG_FILE" 2>/dev/null
-    is_pwm_value "${MIN_PWM:-}" || MIN_PWM=$DEFAULT_MIN_PWM
-    if ! is_pwm_value "${MAX_PWM:-}" || ((10#$MAX_PWM < 10#$MIN_PWM)); then
-        MAX_PWM=$DEFAULT_MAX_PWM
-    fi
-    SAFE_PWM=$(((10#$MIN_PWM + 10#$MAX_PWM) / 2))
+    normalize_config_number MIN_PWM 0 255 || MIN_PWM=$DEFAULT_MIN_PWM
+    normalize_config_number MAX_PWM "$MIN_PWM" 255 || MAX_PWM=$DEFAULT_MAX_PWM
+    SAFE_PWM=$(((MIN_PWM + MAX_PWM) / 2))
     FAN_PWM_DEVICE=${FAN_PWM_DEVICE:-$DEFAULT_FAN_PWM_DEVICE}
 
     find_safe_speed_channels
@@ -412,36 +418,33 @@ migrate_config
 # Validate configuration parameters
 validate_config() {
     local param=$1
-    local value=$2
-    local min=$3
-    local max=$4
-    local default=$5
+    local min=$2
+    local max=$3
+    local default=$4
 
-    if ! [[ "$value" =~ ^[0-9]+$ ]] || ((value < min || value > max)); then
-        logger -t fan-control "CONFIG: Invalid $param value: $value (should be between $min and $max), using default: $default"
-        eval "${param}=${default}"
-        return 1
-    fi
-    return 0
+    normalize_config_number "$param" "$min" "$max" && return 0
+    logger -t fan-control "CONFIG: Invalid $param value: ${!param} (should be between $min and $max), using default: $default"
+    printf -v "$param" '%s' "$default"
+    return 1
 }
 
 # Validate numeric parameters
 config_changed=false
 
-validate_config "MIN_PWM" "$MIN_PWM" 0 255 "$DEFAULT_MIN_PWM" || config_changed=true
-validate_config "MAX_PWM" "$MAX_PWM" "${MIN_PWM:-$DEFAULT_MIN_PWM}" 255 "$DEFAULT_MAX_PWM" || config_changed=true
-validate_config "MIN_TEMP" "$MIN_TEMP" 30 80 "$DEFAULT_MIN_TEMP" || config_changed=true
-validate_config "MAX_TEMP" "$MAX_TEMP" "$MIN_TEMP" 100 "$DEFAULT_MAX_TEMP" || config_changed=true
-validate_config "HYSTERESIS" "$HYSTERESIS" 1 15 "$DEFAULT_HYSTERESIS" || config_changed=true
-validate_config "CHECK_INTERVAL" "$CHECK_INTERVAL" 5 60 "$DEFAULT_CHECK_INTERVAL" || config_changed=true
-validate_config "TAPER_MINS" "$TAPER_MINS" 1 240 "$DEFAULT_TAPER_MINS" || config_changed=true
-validate_config "MAX_PWM_STEP" "$MAX_PWM_STEP" 1 50 "$DEFAULT_MAX_PWM_STEP" || config_changed=true
-validate_config "DEADBAND" "$DEADBAND" 0 10 "$DEFAULT_DEADBAND" || config_changed=true
-validate_config "ALPHA" "$ALPHA" 1 99 "$DEFAULT_ALPHA" || config_changed=true
-validate_config "LEARNING_RATE" "$LEARNING_RATE" 1 20 "$DEFAULT_LEARNING_RATE" || config_changed=true
-validate_config "DRIVE_MIN_TEMP" "$DRIVE_MIN_TEMP" 30 90 "$DEFAULT_DRIVE_MIN_TEMP" || config_changed=true
-validate_config "DRIVE_MAX_TEMP" "$DRIVE_MAX_TEMP" 40 95 "$DEFAULT_DRIVE_MAX_TEMP" || config_changed=true
-validate_config "DRIVE_CHECK_INTERVAL" "$DRIVE_CHECK_INTERVAL" 15 600 "$DEFAULT_DRIVE_CHECK_INTERVAL" || config_changed=true
+validate_config "MIN_PWM" 0 255 "$DEFAULT_MIN_PWM" || config_changed=true
+validate_config "MAX_PWM" "$MIN_PWM" 255 "$DEFAULT_MAX_PWM" || config_changed=true
+validate_config "MIN_TEMP" 30 80 "$DEFAULT_MIN_TEMP" || config_changed=true
+validate_config "MAX_TEMP" "$MIN_TEMP" 100 "$DEFAULT_MAX_TEMP" || config_changed=true
+validate_config "HYSTERESIS" 1 15 "$DEFAULT_HYSTERESIS" || config_changed=true
+validate_config "CHECK_INTERVAL" 5 60 "$DEFAULT_CHECK_INTERVAL" || config_changed=true
+validate_config "TAPER_MINS" 1 240 "$DEFAULT_TAPER_MINS" || config_changed=true
+validate_config "MAX_PWM_STEP" 1 50 "$DEFAULT_MAX_PWM_STEP" || config_changed=true
+validate_config "DEADBAND" 0 10 "$DEFAULT_DEADBAND" || config_changed=true
+validate_config "ALPHA" 1 99 "$DEFAULT_ALPHA" || config_changed=true
+validate_config "LEARNING_RATE" 1 20 "$DEFAULT_LEARNING_RATE" || config_changed=true
+validate_config "DRIVE_MIN_TEMP" 30 90 "$DEFAULT_DRIVE_MIN_TEMP" || config_changed=true
+validate_config "DRIVE_MAX_TEMP" 40 95 "$DEFAULT_DRIVE_MAX_TEMP" || config_changed=true
+validate_config "DRIVE_CHECK_INTERVAL" 15 600 "$DEFAULT_DRIVE_CHECK_INTERVAL" || config_changed=true
 if [[ "$DRIVE_TEMP_ENABLED" != "auto" && "$DRIVE_TEMP_ENABLED" != "true" && "$DRIVE_TEMP_ENABLED" != "false" ]]; then
     logger -t fan-control "CONFIG: Invalid DRIVE_TEMP_ENABLED value: $DRIVE_TEMP_ENABLED, using default: $DEFAULT_DRIVE_TEMP_ENABLED"
     DRIVE_TEMP_ENABLED=$DEFAULT_DRIVE_TEMP_ENABLED
