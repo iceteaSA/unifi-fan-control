@@ -7,7 +7,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
-trap teardown_sandbox EXIT
 
 declare -i scenario=0
 
@@ -50,11 +49,25 @@ begin() {
     echo "45" >"$SANDBOX/cputemp"
 }
 
-finish() {
+cleanup_scenario() {
+    # The fake kill also blocks the harness from stopping the daemon. Let the
+    # simulated readers return before the harness waits for the daemon to stop.
     unset -f kill
-    rm -f "$SANDBOX"/hang_* "$SANDBOX"/child_*
-    stop_daemon
+    if [[ -d "$SANDBOX" ]]; then
+        rm -f "$SANDBOX"/hang_* "$SANDBOX"/child_*
+    fi
     cleanup_sandbox
+}
+
+teardown_reader_test() {
+    local status=$?
+    cleanup_scenario
+    exit "$status"
+}
+trap teardown_reader_test EXIT
+
+finish() {
+    cleanup_scenario
     echo "  ✓ Scenario ${scenario}: $1"
 }
 
