@@ -13,6 +13,11 @@ declare -i scenario=0
 
 assert_no_drive_logs() {
     local logs="$1"
+    # The DETECT lines of the fans carry the path of a channel, and that path
+    # holds the temp folder, whose name can contain "drive". Remove the path
+    # of the sandbox before the search: only a real word "drive" in a line
+    # can fail the test, as strict as before.
+    logs=${logs//"$SANDBOX"/}
     if grep -q 'DRIVE:' <<<"$logs" || grep -q 'DETECT:.*drive' <<<"$logs"; then
         fail "no-drive startup emitted drive detection logs"
     fi
