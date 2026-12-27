@@ -191,18 +191,20 @@ sudo systemctl start ufcd
 
 **Symptoms**: The fans become loud and quiet again, about every 15 seconds. `pwm1` is sometimes near 200, and the log says a lower value.
 
-UniFi has its own fan control on the UNVR. On one device it was active when the warmest disk was at 51 °C or more. It then set about 210 every 5 seconds. With its default settings, fan-control sets about 100 at that temperature, so the two programs change the speed in turns. This is not dangerous, because the disks get more air than fan-control asks for. Above the safe speed (173 by default), fan-control writes its value again every second, so full speed holds.
+UniFi has its own fan control on the UNVR. On one device it was active when the warmest disk was at 51 °C or more. It then set about 210 every 5 seconds. With its default settings, fan-control sets about 100 at that temperature, so the two programs change the speed in turns. In that measurement, the disks got more air than fan-control asked for. The other program can also lower a high speed. Thus above the safe speed (173 by default), fan-control writes its value again every second, and the high speed is normally back after about one second.
 
 **Check**, while the fans change their speed:
 ```bash
 for i in $(seq 1 20); do cat /sys/class/hwmon/hwmon0/pwm1; sleep 1; done
 ```
 
-**Solution**: Cool the disks earlier, so that they stay below 51 °C and the speed changes less.
+**Solution**: Cool the disks earlier. If they stay below 51 °C, the other program probably stays quiet. We have not measured this on other devices.
 ```bash
 sudo nano /data/fan-control/config
+# Change these two lines in the editor, and save the file:
 DRIVE_MIN_TEMP=45  # Default: 50
 DRIVE_MAX_TEMP=55  # Default: 70
+
 sudo systemctl restart fan-control.service
 ```
 
