@@ -52,11 +52,13 @@ fi
 
 # The stopped daemon leaves its channel at the safe speed. The search above can miss
 # the channel of FAN_PWM_DEVICE, so read it from the config as the daemon does
-# (read_config_file in fan-control.sh).
+# (read_config_text in fan-control.sh).
 configured_pwm=$(
     FAN_PWM_DEVICE=""
     config_text=""
-    IFS= read -r -d '' config_text 2>/dev/null <"$CONFIG_FILE"
+    while IFS= read -r -d '' part || [[ -n "$part" ]]; do
+        config_text+=$part
+    done 2>/dev/null <"$CONFIG_FILE"
     config_text=${config_text#$'\xef\xbb\xbf'}
     eval "${config_text//$'\r'/}" >/dev/null 2>&1
     printf '%s' "$FAN_PWM_DEVICE"

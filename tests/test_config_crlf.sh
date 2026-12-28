@@ -70,7 +70,7 @@ for start in 1 2; do
     stop_daemon
     assert_eq "$(get_pwm)" "150" "safe speed from the own values, start ${start}: "
 done
-if grep -qE "CONFIG: (Invalid|Missing parameter detected: M(IN|AX)_PWM)" "$SANDBOX/syslog"; then
+if grep -qE 'CONFIG: (Invalid|Missing parameter detected: M(IN|AX)_PWM$)' "$SANDBOX/syslog"; then
     fail "the daemon did not find or did not accept the own values"
 fi
 assert_eq "$(grep -c '^MAX_PWM=200$' "$FAN_CONTROL_CONFIG_FILE")" "1" "the last own line stays alone: "

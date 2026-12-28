@@ -60,12 +60,15 @@ normalize_config_number() {
 # of the name or the value, and the daemon then puts its default into the file. No
 # setting contains one of them, so all of them go out. The file stays as it is.
 # No child process reads the file: if it failed, all settings would become defaults.
-read_config_file() {
+read_config_text() {
+    local part
     CONFIG_TEXT=""
-    IFS= read -r -d '' CONFIG_TEXT 2>/dev/null <"$CONFIG_FILE"
+    # Each round ends at a NUL byte, which is dropped, or at the end of the file
+    while IFS= read -r -d '' part || [[ -n "$part" ]]; do
+        CONFIG_TEXT+=$part
+    done 2>/dev/null <"$CONFIG_FILE"
     CONFIG_TEXT=${CONFIG_TEXT#$'\xef\xbb\xbf'}
     CONFIG_TEXT=${CONFIG_TEXT//$'\r'/}
-    eval "$CONFIG_TEXT" 2>/dev/null
 }
 
 ###[ LOGGING ]##################################################################
@@ -182,7 +185,8 @@ run_safe_speed_command() {
         ((lock_status != 1)) || return # The other instance controls the fans
     fi
 
-    read_config_file
+    read_config_text
+    eval "$CONFIG_TEXT" 2>/dev/null
     normalize_config_number MIN_PWM 0 255 || MIN_PWM=$DEFAULT_MIN_PWM
     normalize_config_number MAX_PWM "$MIN_PWM" 255 || MAX_PWM=$DEFAULT_MAX_PWM
     SAFE_PWM=$(((MIN_PWM + MAX_PWM) / 2))
@@ -284,7 +288,9 @@ DEFAULTS
     fi
 fi
 
-read_config_file
+# Not in a function, because a "declare" in the file would then have no effect
+read_config_text
+eval "$CONFIG_TEXT" 2>/dev/null
 
 # Check if each required parameter is defined, and add missing ones
 missing_params=()
