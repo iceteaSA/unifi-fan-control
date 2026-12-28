@@ -122,12 +122,13 @@ test_raw_device_pwm_reset() {
 # The daemon controls only the configured channel here, and a class-level file of
 # a different device hides that channel from the search.
 test_configured_pwm_reset() {
+    local start=$1 line_end=$2
     prepare_case
     mkdir -p "$FAN_CONTROL_HWMON_BASE/hwmon0" "$FAN_CONTROL_HWMON_BASE/hwmon1" "$SANDBOX/raw-device"
     ln -s "$SANDBOX/raw-device" "$FAN_CONTROL_HWMON_BASE/hwmon1/device"
     printf '0\n' >"$FAN_CONTROL_HWMON_BASE/hwmon0/pwm1"
     printf '0\n' >"$SANDBOX/raw-device/pwm2"
-    printf 'FAN_PWM_AUTODETECT=false\nFAN_PWM_DEVICE="%s"  # manual\n' \
+    printf "${start}FAN_PWM_DEVICE=\"%s\"${line_end}FAN_PWM_AUTODETECT=false${line_end}" \
         "$SANDBOX/raw-device/pwm2" >"$FAN_CONTROL_INSTALL_DIR/config"
 
     run_uninstaller
@@ -135,7 +136,13 @@ test_configured_pwm_reset() {
     assert_eq "$(cat "$SANDBOX/raw-device/pwm2")" "0" "configured PWM reset: "
     assert_eq "$(cat "$FAN_CONTROL_HWMON_BASE/hwmon0/pwm1")" "0" "class PWM reset: "
     assert_system_files_removed
+}
+
+test_configured_pwm() {
+    test_configured_pwm_reset '' '  # manual\n'
     printf '✓ The configured PWM channel is reset\n'
+    test_configured_pwm_reset '\xef\xbb\xbf' '\r\n'
+    printf '✓ The configured PWM channel is reset with a config from Windows\n'
 }
 
 test_no_pwm_devices_warns_cleanly() {
@@ -153,7 +160,7 @@ case "${UNINSTALL_CASE:-all}" in
     all)
         test_class_directory_pwm_reset
         test_raw_device_pwm_reset
-        test_configured_pwm_reset
+        test_configured_pwm
         test_no_pwm_devices_warns_cleanly
         ;;
     class)
@@ -163,7 +170,7 @@ case "${UNINSTALL_CASE:-all}" in
         test_raw_device_pwm_reset
         ;;
     configured)
-        test_configured_pwm_reset
+        test_configured_pwm
         ;;
     none)
         test_no_pwm_devices_warns_cleanly

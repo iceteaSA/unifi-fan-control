@@ -55,6 +55,19 @@ normalize_config_number() {
     number=$decimal
 }
 
+# Read the settings of the user. An editor on Windows can put a byte order mark before
+# the first line and a carriage return at the end of each line. Bash makes them a part
+# of the name or the value, and the daemon then puts its default into the file. No
+# setting contains one of them, so all of them go out. The file stays as it is.
+# No child process reads the file: if it failed, all settings would become defaults.
+read_config_file() {
+    CONFIG_TEXT=""
+    IFS= read -r -d '' CONFIG_TEXT 2>/dev/null <"$CONFIG_FILE"
+    CONFIG_TEXT=${CONFIG_TEXT#$'\xef\xbb\xbf'}
+    CONFIG_TEXT=${CONFIG_TEXT//$'\r'/}
+    eval "$CONFIG_TEXT" 2>/dev/null
+}
+
 ###[ LOGGING ]##################################################################
 # The unit permits 10,000 lines a day, and after that journald drops each line. So the
 # lines that can come again and again have a limit for each hour and group:
@@ -169,8 +182,7 @@ run_safe_speed_command() {
         ((lock_status != 1)) || return # The other instance controls the fans
     fi
 
-    # shellcheck source=/dev/null
-    source "$CONFIG_FILE" 2>/dev/null
+    read_config_file
     normalize_config_number MIN_PWM 0 255 || MIN_PWM=$DEFAULT_MIN_PWM
     normalize_config_number MAX_PWM "$MIN_PWM" 255 || MAX_PWM=$DEFAULT_MAX_PWM
     SAFE_PWM=$(((MIN_PWM + MAX_PWM) / 2))
@@ -272,9 +284,7 @@ DEFAULTS
     fi
 fi
 
-# Source the config file
-# shellcheck source=/dev/null
-source "$CONFIG_FILE" 2>/dev/null
+read_config_file
 
 # Check if each required parameter is defined, and add missing ones
 missing_params=()
@@ -286,7 +296,7 @@ check_param() {
     local default_value=$2
     local comment=$3
 
-    if ! grep -q "^${param}=" "$CONFIG_FILE" 2>/dev/null; then
+    if [[ $'\n'"$CONFIG_TEXT" != *$'\n'"${param}="* ]]; then
         logger -t fan-control "CONFIG: Missing parameter detected: $param"
         missing_params+=("$param")
         missing_values+=("$default_value")
@@ -328,6 +338,11 @@ if [ ${#missing_params[@]} -gt 0 ]; then
         logger -t fan-control "ERROR: Failed to create temporary config file for update"
         # Continue with current in-memory values, but don't update the file
     else
+        # Without a line end after the last setting, the first new one would become a part of it
+        if [[ -n "$CONFIG_TEXT" && "$CONFIG_TEXT" != *$'\n' ]]; then
+            echo 2>/dev/null >>"$temp_config"
+        fi
+
         # Add each missing parameter
         update_failed=false
         for i in "${!missing_params[@]}"; do

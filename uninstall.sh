@@ -51,9 +51,16 @@ if [ "$reset_ok" = false ]; then
 fi
 
 # The stopped daemon leaves its channel at the safe speed. The search above can miss
-# the channel of FAN_PWM_DEVICE, so read it from the config as the daemon does.
-# shellcheck source=/dev/null
-configured_pwm=$(FAN_PWM_DEVICE="" && . "$CONFIG_FILE" >/dev/null 2>&1 && printf '%s' "$FAN_PWM_DEVICE") || configured_pwm=""
+# the channel of FAN_PWM_DEVICE, so read it from the config as the daemon does
+# (read_config_file in fan-control.sh).
+configured_pwm=$(
+    FAN_PWM_DEVICE=""
+    config_text=""
+    IFS= read -r -d '' config_text 2>/dev/null <"$CONFIG_FILE"
+    config_text=${config_text#$'\xef\xbb\xbf'}
+    eval "${config_text//$'\r'/}" >/dev/null 2>&1
+    printf '%s' "$FAN_PWM_DEVICE"
+) || configured_pwm=""
 if [ -n "$configured_pwm" ] && [ -e "$configured_pwm" ]; then
     echo "Resetting $configured_pwm to 0..."
     echo 0 >"$configured_pwm" 2>/dev/null && reset_ok=true
