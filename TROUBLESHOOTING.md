@@ -191,14 +191,32 @@ sudo systemctl start ufcd
 
 **Symptoms**: The fans become loud and quiet again, about every 15 seconds. `pwm1` is sometimes near 200, and the log says a lower value.
 
-UniFi has its own fan control on the UNVR. On one device it was active when the warmest disk was at 51 °C or more. It then set about 210 every 5 seconds. With its default settings, fan-control sets about 100 at that temperature, so the two programs change the speed in turns. In that measurement, the disks got more air than fan-control asked for. The other program can also lower a high speed. Thus above the safe speed (173 by default), fan-control writes its value again every second, and the high speed is normally back after about one second.
+UniFi has its own fan control on the UNVR, `ufcd`. We measured it on one UNVR (UniFi OS 6.1.7) from 27 to 29 December 2026. While its own target slowly went up or down, it wrote that target about each 5 seconds. Then the two programs changed the speed in turns:
+
+| Time (UTC) | Speed that `ufcd` wrote | Warmest disk |
+|------------|-------------------------|--------------|
+| 27 December, 11:17 to 13:07 | Up from about 200 to 255 | 50 to 51 °C |
+| 29 December, 02:24 to 04:58 | Down from 252 to 38 | 42 to 46 °C |
+
+Between these two times its target stayed at 100 %, and it wrote nothing for 37 hours, also with a disk at 52 °C. So the disk temperature does not tell you when the jumps start.
+
+The speed of `ufcd` can be higher or lower than the speed that fan-control wants. Above the safe speed (173 by default), fan-control writes its value again every second, and the high speed is normally back after about one second. At lower speeds, fan-control writes again at its next check, after 15 seconds by default.
 
 **Check**, while the fans change their speed:
 ```bash
 for i in $(seq 1 20); do cat /sys/class/hwmon/hwmon0/pwm1; sleep 1; done
 ```
 
-**Solution**: Cool the disks earlier. If they stay below 51 °C, the other program probably stays quiet. We have not measured this on other devices.
+**Solution**: We have no tested procedure that stops the jumps on a UNVR. In our measurement they stopped without a change to the settings. We have not tested a UNVR with `ufcd` stopped, and we have not measured a different UNVR.
+
+With the two settings below, fan-control cools the disks earlier, but the jumps can come back. On the same UNVR, we compared the same 2.8 hours of two days:
+
+| Settings | Warmest disk | Jumps of more than 40 |
+|----------|--------------|-----------------------|
+| 50 and 70 (default), 27 December | 50 to 52 °C | 180 |
+| 45 and 55, 28 December | 48 to 49 °C | 0 |
+
+This does not prove that the settings helped. The second day was about 7 °C cooler outdoors, and `ufcd` was silent on that day. On 29 December, also with 45 and 55, there were 293 jumps in 2.6 hours.
 ```bash
 sudo nano /data/fan-control/config
 # Change these two lines in the editor, and save the file:
