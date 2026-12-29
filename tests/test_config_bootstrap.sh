@@ -33,9 +33,9 @@ done
 
 declare -a required_params=(
     "MIN_PWM" "MAX_PWM" "MIN_TEMP" "MAX_TEMP" "HYSTERESIS"
-    "CHECK_INTERVAL" "TAPER_MINS" "FAN_PWM_AUTODETECT" "FAN_PWM_DEVICE"
+    "CHECK_INTERVAL" "TAPER_MINS" "FAN_PWM_AUTODETECT" "FAN_PWM_DEVICE" "FAN_PWM_DEVICES"
     "OPTIMAL_PWM_FILE" "MAX_PWM_STEP" "DEADBAND" "ALPHA" "LEARNING_RATE"
-    "DRIVE_TEMP_ENABLED" "DRIVE_MIN_TEMP" "DRIVE_MAX_TEMP" "DRIVE_CHECK_INTERVAL"
+    "DRIVE_TEMP_ENABLED" "DRIVE_TEMP_DEVICES" "DRIVE_MIN_TEMP" "DRIVE_MAX_TEMP" "DRIVE_CHECK_INTERVAL"
 )
 for param in "${required_params[@]}"; do
     if ! grep -q "^${param}=" "$SANDBOX/config" 2>/dev/null; then
@@ -43,7 +43,7 @@ for param in "${required_params[@]}"; do
     fi
 done
 
-echo "  ✓ Scenario ${scenario}: Fresh config created with all 18 parameters"
+echo "  ✓ Scenario ${scenario}: Fresh config created with all 20 parameters"
 
 stop_daemon
 cleanup_sandbox
@@ -142,18 +142,22 @@ MAX_PWM_STEP=25
 DEADBAND=1
 ALPHA=20
 LEARNING_RATE=5
+FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/pwm1,/sys/class/hwmon/hwmon1/pwm1"
 DRIVE_TEMP_ENABLED=auto
+DRIVE_TEMP_DEVICES="/dev/sdb,/dev/sdc"
 DRIVE_MIN_TEMP=50
 DRIVE_MAX_TEMP=70
 DRIVE_CHECK_INTERVAL=60
 EOF
 
 start_daemon
-for param in MIN_PWM MAX_PWM MIN_TEMP MAX_TEMP HYSTERESIS CHECK_INTERVAL TAPER_MINS FAN_PWM_AUTODETECT FAN_PWM_DEVICE OPTIMAL_PWM_FILE MAX_PWM_STEP DEADBAND ALPHA LEARNING_RATE DRIVE_TEMP_ENABLED DRIVE_MIN_TEMP DRIVE_MAX_TEMP DRIVE_CHECK_INTERVAL; do
+for param in "${required_params[@]}"; do
     grep -q "^${param}=" "$SANDBOX/config" || fail "migration rewrite removed ${param}"
 done
+grep -q '^FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/pwm1,/sys/class/hwmon/hwmon1/pwm1"' "$SANDBOX/config" || fail "lost PWM selection"
+grep -q '^DRIVE_TEMP_DEVICES="/dev/sdb,/dev/sdc"' "$SANDBOX/config" || fail "lost drive selection"
 
-echo "  ✓ Scenario ${scenario}: Migration rewrite preserves all 18 parameters"
+echo "  ✓ Scenario ${scenario}: Migration rewrite preserves all 20 parameters"
 
 stop_daemon
 cleanup_sandbox
@@ -177,7 +181,9 @@ MAX_PWM_STEP=25
 DEADBAND=1
 ALPHA=20
 LEARNING_RATE=5
+FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/pwm1,/sys/class/hwmon/hwmon1/pwm1"
 DRIVE_TEMP_ENABLED=auto
+DRIVE_TEMP_DEVICES="/dev/sdb,/dev/sdc"
 DRIVE_MIN_TEMP=50
 DRIVE_MAX_TEMP=70
 DRIVE_CHECK_INTERVAL=18446744073709551631
@@ -191,8 +197,10 @@ grep -q 'CONFIG: Invalid DRIVE_CHECK_INTERVAL value: 18446744073709551631 ' "$SA
 for param in "${required_params[@]}"; do
     grep -q "^${param}=" "$SANDBOX/config" || fail "corrected-value rewrite removed ${param}"
 done
+grep -q '^FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/pwm1,/sys/class/hwmon/hwmon1/pwm1"' "$SANDBOX/config" || fail "lost PWM selection"
+grep -q '^DRIVE_TEMP_DEVICES="/dev/sdb,/dev/sdc"' "$SANDBOX/config" || fail "lost drive selection"
 
-echo "  ✓ Scenario ${scenario}: Oversized values use defaults and the rewrite keeps all 18 parameters"
+echo "  ✓ Scenario ${scenario}: Oversized values use defaults and the rewrite keeps all 20 parameters"
 
 stop_daemon
 cleanup_sandbox

@@ -15,11 +15,11 @@ The daemon does these steps in this sequence:
 1. Take the instance lock. A second copy stops here and changes nothing. If the lock file does not open, the daemon continues without a lock, because cooling is more important.
 2. Read the configuration. Add missing parameters, correct bad values, and write the file again if necessary.
 3. Find the fan channels. Set each one to manual mode, and write its current value back to prove that it accepts a write.
-4. Set the fans to `MAX_PWM` for two seconds, and read their speed for the log.
+4. Set the fans to `MAX_PWM` for two seconds, and read their speed for the log. The legacy single-path setting skips the two-second probe.
 5. Read the temperatures of the drives and the CPU.
 6. Select the first state. Above `MIN_TEMP`, the fans turn immediately.
 
-Until step 3 has a result, a failure writes the safe speed to all channels that the script can find. After that, each stop does the same for the channels that it controls.
+Until step 3 has a result, a failure writes the safe speed to all channels that the settings allow and the script can find. After that, each stop does the same for the channels that it controls.
 
 ## Control loop
 
@@ -63,12 +63,14 @@ The exit trap then writes the safe speed, the middle between `MIN_PWM` and `MAX_
 A tool that reads hardware can hang in the kernel, and then no signal stops it. Thus each read is a background job in its own process group (`start_sensor_read`, `finish_sensor_read`). The loop waits for 10 seconds at most (`wait_for_reader`). It waits with an external `sleep`, because `read -t` of bash 5.1 can lose its time limit and then never returns. While an old job of a sensor continues to run, no second job starts.
 
 - **CPU:** After 3 failed reads in sequence, the fans go to `MAX_PWM`.
-- **Drives:** All drives are read at the same time. A drive that does not answer keeps its last good temperature. After 3 checks in which no drive answers, the fans run at the safe speed or faster. `nvme` gives Kelvin, and `smartctl` gives Celsius.
+- **Drives:** In automatic mode the daemon searches for device nodes. With `DRIVE_TEMP_ENABLED=true` it checks the paths in `DRIVE_TEMP_DEVICES` at each interval, including drives that were missing at startup. All selected drives are read at the same time. A drive that does not answer keeps its last good temperature. After 3 checks in which no drive answers, the fans run at the safe speed or faster. `nvme` gives Kelvin, and `smartctl` gives Celsius.
 - **Fans:** A speed of 0 RPM is not proof that a channel has no fan. The daemon controls each channel that accepts a write.
 
 ## Fan channels
 
-There are two ways to find a channel. The first is `/sys/class/hwmon/hwmon*/pwm*`. The second is the folder of the device itself, for devices such as the UDM-SE whose driver shows no channel in the first location.
+Automatic detection searches `/sys/class/hwmon/hwmon*/pwm*` first and then the device folders if it finds no channels, as needed on the UDM-SE. With `FAN_PWM_AUTODETECT=false`, the candidates are the full paths in `FAN_PWM_DEVICES`. An empty list selects the legacy `FAN_PWM_DEVICE` path.
+
+The daemon keeps the configured candidates separate from the writable channels in `CONTROLLED_PWM_DEVICES`. It retries unavailable candidates every 10 loops. Manual mode uses the same paths for failed starts, shutdown, the systemd safe-speed command and uninstall.
 
 Drivers do not agree on a write in automatic mode. `lm63` refuses it. `adt7475` accepts it and ignores it. Thus the daemon sets `pwmN_enable=1` first. This value is manual mode in each Linux driver.
 

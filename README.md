@@ -126,8 +126,9 @@ MAX_PWM_STEP=25   # Maximum speed change in one loop, to keep the fan quiet
                   # Note: Due to hardware limitations, actual PWM values may vary slightly from requested values
 
 # Drive Temperature Floor
-# auto detects a readable NVMe or SATA drive; false skips detection entirely
+# auto checks all drives, true checks listed drives, false skips drive checks
 DRIVE_TEMP_ENABLED=auto
+DRIVE_TEMP_DEVICES=""    # Comma-separated paths for DRIVE_TEMP_ENABLED=true
 DRIVE_MIN_TEMP=50        # Start raising the PWM floor (°C)
 DRIVE_MAX_TEMP=70        # Reach maximum PWM (°C)
 DRIVE_CHECK_INTERVAL=60  # Drive temperature polling interval (seconds)
@@ -141,10 +142,10 @@ TAPER_MINS=90     # Cool-down duration (minutes)
 CHECK_INTERVAL=15 # Temperature check frequency (seconds)
 
 # Auto-detects all active fan channels by default (recommended)
-# Set to false to use FAN_PWM_DEVICE as a single manual override instead
+# Set to false to use FAN_PWM_DEVICES as manual override instead
 FAN_PWM_AUTODETECT=true
 # Only used when FAN_PWM_AUTODETECT=false
-FAN_PWM_DEVICE="/sys/class/hwmon/hwmon0/pwm1"
+FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/device/pwm1,/sys/class/hwmon/hwmon0/device/pwm2"  # Comma-separated PWM paths
 OPTIMAL_PWM_FILE="/data/fan-control/optimal_pwm"
 ```
 
@@ -154,6 +155,40 @@ Apply changes:
 ```bash
 systemctl restart fan-control.service
 ```
+
+### Choose drives and fan channels
+
+Choose drives and fan channels independently in `/data/fan-control/config`.
+Use one full path or a quoted list of paths separated by commas. Replace the
+example paths with those on your device.
+
+```bash
+DRIVE_TEMP_ENABLED=true
+DRIVE_TEMP_DEVICES="/dev/sda,/dev/nvme0n1"
+
+FAN_PWM_AUTODETECT=false
+FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/device/pwm1,/sys/class/hwmon/hwmon1/device/pwm1"
+```
+
+| Setting | Behaviour |
+|---------|-----------|
+| `DRIVE_TEMP_ENABLED=auto` | Check all detected SATA and NVMe drives. Ignore the saved list. |
+| `DRIVE_TEMP_ENABLED=true` | Check only the drives in `DRIVE_TEMP_DEVICES`. An empty list gives a warning and leaves cooling to the CPU curve. |
+| `DRIVE_TEMP_ENABLED=false` | Skip drive checks. |
+| `FAN_PWM_AUTODETECT=true` | Detect writable PWM channels automatically. Ignore the manual paths. |
+| `FAN_PWM_AUTODETECT=false` | Control only the paths in `FAN_PWM_DEVICES`. An empty list uses `FAN_PWM_DEVICE`. |
+
+The hottest monitored drive sets the minimum fan speed. The CPU curve still
+applies. Check the paths again after a disk or hardware change.
+
+**Check the PWM paths before restarting.** If none of the selected channels
+is writable, the service cannot start. Manual selection also applies to the
+startup probe, safe-speed writes and uninstall. When you change the list, the
+running daemon still uses its previous selection as it stops.
+
+On upgrade, a config with `DRIVE_TEMP_ENABLED=true` and no `DRIVE_TEMP_DEVICES`
+key changes to `auto` to keep checking all drives. In manual fan mode the daemon
+copies the first valid PWM path to `FAN_PWM_DEVICE` so an older version can use it.
 
 ## Operational Overview
 | State       | Trigger Condition          | Exit Condition                   | Behavior                          |
@@ -256,7 +291,7 @@ time=1766692800 version=1.2.3 state=OFF pwm=148 cpu=45 drive=57 floor=148 cpu_fa
 | `state` | `OFF`, `TAPER`, `ACTIVE` or `EMERGENCY` |
 | `pwm` | Last PWM value that the daemon set |
 | `cpu` | Smoothed CPU temperature (°C) |
-| `drive` | Temperature of the hottest drive (°C) |
+| `drive` | Temperature of the hottest monitored drive (°C) |
 | `floor` | Minimum PWM value for the drives |
 | `cpu_failures` | Consecutive failed CPU reads |
 | `drive_failures` | Consecutive failed checks of the drive that failed most |

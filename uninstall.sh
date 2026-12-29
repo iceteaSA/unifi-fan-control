@@ -25,50 +25,63 @@ fi
 systemctl stop fan-control.service 2>/dev/null || true
 systemctl disable fan-control.service 2>/dev/null || true
 
-# Reset all fan PWM channels to 0
-# Mirrors the detection logic in fan-control.sh to find all active channels
-reset_ok=false
-
-# Strategy 1: pwm files directly in hwmon class directories
-for pwm_file in "$HWMON_BASE"/hwmon*/pwm[1-9]; do
-    if [ -e "$pwm_file" ]; then
-        echo "Resetting $pwm_file to 0..."
-        echo 0 >"$pwm_file" 2>/dev/null && reset_ok=true
+# Reset only the paths that the daemon can select.
+reset_pwm() {
+    local pwm_file=$1
+    [[ -e "$pwm_file" ]] || return 0
+    echo "Resetting $pwm_file to 0..."
+    if echo 0 >"$pwm_file" 2>/dev/null; then
+        reset_ok=true
     fi
-done
+}
 
-# Strategy 2: raw device paths (for UDM-SE where class dir has no pwm files)
-if [ "$reset_ok" = false ]; then
-    for hwmon_dir in "$HWMON_BASE"/hwmon*; do
-        dev_path=$(readlink -f "$hwmon_dir/device" 2>/dev/null) || continue
-        for pwm_file in "$dev_path"/pwm[1-9]; do
-            if [ -e "$pwm_file" ]; then
-                echo "Resetting $pwm_file to 0..."
-                echo 0 >"$pwm_file" 2>/dev/null && reset_ok=true
-            fi
-        done
+reset_detected_pwm() {
+    local pwm_file hwmon_dir dev_path
+    for pwm_file in "$HWMON_BASE"/hwmon*/pwm[1-9]; do
+        reset_pwm "$pwm_file"
     done
-fi
 
-# The stopped daemon leaves its channel at the safe speed. The search above can miss
-# the channel of FAN_PWM_DEVICE, so read it from the config as the daemon does
-# (read_config_text in fan-control.sh).
-configured_pwm=$(
+    if [[ "$reset_ok" == false ]]; then
+        for hwmon_dir in "$HWMON_BASE"/hwmon*; do
+            dev_path=$(readlink -f "$hwmon_dir/device" 2>/dev/null) || continue
+            for pwm_file in "$dev_path"/pwm[1-9]; do
+                reset_pwm "$pwm_file"
+            done
+        done
+    fi
+}
+
+# Keep the settings in a subshell so they cannot change the paths removed below.
+(
+    FAN_PWM_AUTODETECT=true
     FAN_PWM_DEVICE=""
+    FAN_PWM_DEVICES=""
     config_text=""
     while IFS= read -r -d '' part || [[ -n "$part" ]]; do
         config_text+=$part
-    done 2>/dev/null <"$CONFIG_FILE"
+    done 2>/dev/null <"$CONFIG_FILE" || true
     config_text=${config_text#$'\xef\xbb\xbf'}
-    eval "${config_text//$'\r'/}" >/dev/null 2>&1
-    printf '%s' "$FAN_PWM_DEVICE"
-) || configured_pwm=""
-if [ -n "$configured_pwm" ] && [ -e "$configured_pwm" ]; then
-    echo "Resetting $configured_pwm to 0..."
-    echo 0 >"$configured_pwm" 2>/dev/null && reset_ok=true
-fi
+    eval "${config_text//$'\r'/}" >/dev/null 2>&1 || true
 
-[ "$reset_ok" = false ] && echo "Warning: No PWM devices found to reset"
+    reset_ok=false
+    if [[ "$FAN_PWM_AUTODETECT" != false ]]; then
+        reset_detected_pwm
+    elif [[ -z "$FAN_PWM_DEVICES" ]]; then
+        reset_pwm "${FAN_PWM_DEVICE:-$HWMON_BASE/hwmon0/pwm1}"
+    else
+        # Keep the same path checks as read_device_list in fan-control.sh.
+        IFS=, read -r -a paths <<<"$FAN_PWM_DEVICES"
+        for pwm_file in "${paths[@]}"; do
+            pwm_file=${pwm_file#"${pwm_file%%[![:blank:]]*}"}
+            pwm_file=${pwm_file%"${pwm_file##*[![:blank:]]}"}
+            [[ "$pwm_file" =~ ^/([^/]+/)*pwm[1-9][0-9]*$ && "$pwm_file" != */../* ]] || continue
+            reset_pwm "$pwm_file"
+        done
+    fi
+    if [[ "$reset_ok" == false ]]; then
+        echo "Warning: No PWM devices found to reset"
+    fi
+)
 
 # Remove system files
 echo "Removing system files..."
