@@ -128,7 +128,7 @@ MAX_PWM_STEP=25   # Maximum speed change in one loop, to keep the fan quiet
 # Drive Temperature Floor
 # auto checks all drives, true checks listed drives, false skips drive checks
 DRIVE_TEMP_ENABLED=auto
-DRIVE_TEMP_DEVICES=""    # Comma-separated paths for DRIVE_TEMP_ENABLED=true
+DRIVE_TEMP_DEVICES=""    # Comma-separated drive paths when DRIVE_TEMP_ENABLED is true
 DRIVE_MIN_TEMP=50        # Start raising the PWM floor (°C)
 DRIVE_MAX_TEMP=70        # Reach maximum PWM (°C)
 DRIVE_CHECK_INTERVAL=60  # Drive temperature polling interval (seconds)
@@ -145,11 +145,11 @@ CHECK_INTERVAL=15 # Temperature check frequency (seconds)
 # Set to false to use FAN_PWM_DEVICES as manual override instead
 FAN_PWM_AUTODETECT=true
 # Only used when FAN_PWM_AUTODETECT=false
-FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/device/pwm1,/sys/class/hwmon/hwmon0/device/pwm2"  # Comma-separated PWM paths
+FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/pwm1"  # Comma-separated PWM paths when FAN_PWM_AUTODETECT is false
 OPTIMAL_PWM_FILE="/data/fan-control/optimal_pwm"
 ```
 
-> **Note**: The script automatically checks for missing configuration parameters and adds them with default values if they're not present in the config file. This ensures that all required parameters are always available, even if you've edited the config file manually.
+The daemon adds missing required settings with their default values at startup.
 
 Apply changes:
 ```bash
@@ -176,7 +176,7 @@ FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/device/pwm1,/sys/class/hwmon/hwmon1/dev
 | `DRIVE_TEMP_ENABLED=true` | Check only the drives in `DRIVE_TEMP_DEVICES`. An empty list gives a warning and leaves cooling to the CPU curve. |
 | `DRIVE_TEMP_ENABLED=false` | Skip drive checks. |
 | `FAN_PWM_AUTODETECT=true` | Detect writable PWM channels automatically. Ignore the manual paths. |
-| `FAN_PWM_AUTODETECT=false` | Control only the paths in `FAN_PWM_DEVICES`. An empty list uses `FAN_PWM_DEVICE`. |
+| `FAN_PWM_AUTODETECT=false` | Control the paths in `FAN_PWM_DEVICES`. The default is `/sys/class/hwmon/hwmon0/pwm1`. |
 
 The hottest monitored drive sets the minimum fan speed. The CPU curve still
 applies. Check the paths again after a disk or hardware change.
@@ -186,9 +186,14 @@ is writable, the service cannot start. Manual selection also applies to the
 startup probe, safe-speed writes and uninstall. When you change the list, the
 running daemon still uses its previous selection as it stops.
 
-On upgrade, a config with `DRIVE_TEMP_ENABLED=true` and no `DRIVE_TEMP_DEVICES`
-key changes to `auto` to keep checking all drives. In manual fan mode the daemon
-copies the first valid PWM path to `FAN_PWM_DEVICE` so an older version can use it.
+**Existing configs** can keep `FAN_PWM_DEVICE` for a single fan. To select
+multiple channels, rename that key to `FAN_PWM_DEVICES` and add the paths.
+If both keys exist, the daemon logs a warning and uses the plural list unless
+it is empty, in which case it uses the legacy path.
+
+With `DRIVE_TEMP_ENABLED=true`, omitting `DRIVE_TEMP_DEVICES` keeps checking
+all drives as before. Setting `DRIVE_TEMP_DEVICES=""` explicitly selects no
+drives. The daemon handles both legacy settings in memory.
 
 ## Operational Overview
 | State       | Trigger Condition          | Exit Condition                   | Behavior                          |
@@ -384,9 +389,10 @@ root daemon is a large attack surface for a fan controller.
 curl -fsSL https://raw.githubusercontent.com/iceteaSA/unifi-fan-control/main/install.sh | sudo bash
 ```
 
-**Your config is preserved.** `/data/fan-control/config` is never overwritten by an
-install or upgrade — only the scripts and the service unit are replaced. No backup step
-is needed.
+The installer leaves `/data/fan-control/config` in place. At startup the daemon
+can append missing required settings or rewrite the file to correct invalid
+values or reset a stale legacy PWM path in automatic mode. A full rewrite
+replaces custom comments and uses only `FAN_PWM_DEVICES`.
 
 ### Does it survive a UniFi OS update?
 

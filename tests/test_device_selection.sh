@@ -57,20 +57,39 @@ grep -q '/sda' "$SANDBOX/drive_calls" && fail "read the unselected SATA drive"
 cleanup_sandbox
 echo "  ✓ The hottest selected drive sets the floor"
 
-# Only an old config without the new key migrates true to auto.
+# Start with a complete config so that a missing, unrelated key cannot cause a write.
 setup_sandbox
-echo DRIVE_TEMP_ENABLED=true >"$SANDBOX/config"
+start_daemon
+stop_daemon
+hwmon="$FAN_CONTROL_HWMON_BASE/hwmon0"
+echo 37 >"$hwmon/pwm1"
+echo 0 >"$hwmon/pwm2"
 touch "$FAN_CONTROL_DRIVE_DEV_DIR/sda"
 echo '{"temperature":{"current":57}}' >"$SANDBOX/smartctl_response"
-for _ in 1 2; do
-    start_daemon
-    wait_for_file_value "$SANDBOX/hwmon/hwmon0/pwm1" 148
-    stop_daemon
+sed -e 's/^FAN_PWM_AUTODETECT=true/FAN_PWM_AUTODETECT=false/' \
+    -e 's/^DRIVE_TEMP_ENABLED=auto/DRIVE_TEMP_ENABLED=true/' \
+    -e '/^DRIVE_TEMP_DEVICES=/d' -e '/^FAN_PWM_DEVICES=/d' "$SANDBOX/config" >"$SANDBOX/base"
+echo '# Keep this comment on restart.' >>"$SANDBOX/base"
+for key in FAN_PWM_DEVICE FAN_PWM_DEVICES both; do
+    cp "$SANDBOX/base" "$SANDBOX/config"
+    if [[ "$key" == both ]]; then
+        # An earlier version appended an empty list to legacy configs.
+        echo "FAN_PWM_DEVICE=\"$hwmon/pwm2\"" >>"$SANDBOX/config"
+        echo 'FAN_PWM_DEVICES=""' >>"$SANDBOX/config"
+    else
+        echo "$key=\"$hwmon/pwm2\"" >>"$SANDBOX/config"
+    fi
+    cp "$SANDBOX/config" "$SANDBOX/before"
+    for _ in 1 2; do
+        start_daemon
+        wait_for_file_value "$hwmon/pwm2" 148
+        stop_daemon
+        assert_eq "$(get_pwm)" 37 "unselected channel: "
+        cmp "$SANDBOX/before" "$SANDBOX/config" || fail "startup changed the config with $key"
+    done
 done
-grep -q '^DRIVE_TEMP_ENABLED=auto' "$SANDBOX/config" || fail "legacy drive mode did not migrate"
-assert_eq "$(grep -c 'MIGRATE: DRIVE_TEMP_ENABLED' "$SANDBOX/syslog")" 1 "migration count: "
 cleanup_sandbox
-echo "  ✓ An old true setting keeps checking all drives across restarts"
+echo "  ✓ Either PWM key and legacy drive monitoring work across restarts without config changes"
 
 for mode in auto false true; do
     setup_sandbox
@@ -115,7 +134,8 @@ start_daemon
 run_loops 0
 assert_eq "$(get_pwm)" 255 "first channel in an emergency: "
 assert_contains "$(cat "$SANDBOX/syslog")" "Controlling 1 fan(s)"
-grep -Fq "FAN_PWM_DEVICE=\"$hwmon/pwm1\"" "$SANDBOX/config" || fail "legacy path missing"
+assert_contains "$(cat "$SANDBOX/syslog")" "WARNING: Both FAN_PWM_DEVICES and FAN_PWM_DEVICE are set"
+grep -Fq "FAN_PWM_DEVICE=\"$raw/pwm1\"" "$SANDBOX/config" || fail "legacy path changed"
 echo 0 >"$raw/pwm2"
 echo 2 >"$raw/pwm2_enable"
 run_loops 10

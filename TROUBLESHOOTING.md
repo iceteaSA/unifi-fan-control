@@ -775,6 +775,10 @@ FAN_PWM_AUTODETECT=false
 FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/pwm1,/sys/class/hwmon/hwmon1/device/pwm1"
 ```
 
+If the log warns that both PWM keys are set, keep one `FAN_PWM_DEVICES` entry
+with the paths you want. If that list is empty, copy the path you want from
+`FAN_PWM_DEVICE` before removing the old key.
+
 Use the PWM value files themselves. The daemon handles the matching
 `pwmN_enable` files. A fan can read 0 RPM while starting, so verify which fans
 are connected before excluding one. If no listed channel accepts writes, check

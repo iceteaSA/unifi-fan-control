@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-* Select drives and fan channels by full path with `DRIVE_TEMP_DEVICES` and `FAN_PWM_DEVICES`. Automatic detection remains the default. Existing configurations keep their drive monitoring and single fan settings. ([#74](https://github.com/iceteaSA/unifi-fan-control/issues/74))
+* Select drives and fan channels by full path with `DRIVE_TEMP_DEVICES` and `FAN_PWM_DEVICES`. Automatic detection remains the default. Existing single fan and drive monitoring settings work without a configuration migration. ([#74](https://github.com/iceteaSA/unifi-fan-control/issues/74))
 
 ## [1.2.9](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.8...v1.2.9) (2026-12-28)
 

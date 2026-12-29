@@ -13,7 +13,7 @@ One rule has priority over all others: a failure ends with moving air.
 The daemon does these steps in this sequence:
 
 1. Take the instance lock. A second copy stops here and changes nothing. If the lock file does not open, the daemon continues without a lock, because cooling is more important.
-2. Read the configuration. Add missing parameters, correct bad values, and write the file again if necessary.
+2. Read the configuration. Add missing required parameters, correct bad values, and write the file again if necessary. A legacy `FAN_PWM_DEVICE` satisfies the PWM setting. Without a `DRIVE_TEMP_DEVICES` key, `DRIVE_TEMP_ENABLED=true` means `auto` in memory.
 3. Find the fan channels. Set each one to manual mode, and write its current value back to prove that it accepts a write.
 4. Set the fans to `MAX_PWM` for two seconds, and read their speed for the log. The legacy single-path setting skips the two-second probe.
 5. Read the temperatures of the drives and the CPU.
@@ -68,7 +68,7 @@ A tool that reads hardware can hang in the kernel, and then no signal stops it. 
 
 ## Fan channels
 
-Automatic detection searches `/sys/class/hwmon/hwmon*/pwm*` first and then the device folders if it finds no channels, as needed on the UDM-SE. With `FAN_PWM_AUTODETECT=false`, the candidates are the full paths in `FAN_PWM_DEVICES`. An empty list selects the legacy `FAN_PWM_DEVICE` path.
+Automatic detection searches `/sys/class/hwmon/hwmon*/pwm*` first and then the device folders if it finds no channels, as needed on the UDM-SE. With `FAN_PWM_AUTODETECT=false`, the candidates are the full paths in `FAN_PWM_DEVICES`. A missing or empty list selects the legacy `FAN_PWM_DEVICE` path if present, otherwise the default path.
 
 The daemon keeps the configured candidates separate from the writable channels in `CONTROLLED_PWM_DEVICES`. It retries unavailable candidates every 10 loops. Manual mode uses the same paths for failed starts, shutdown, the systemd safe-speed command and uninstall.
 
