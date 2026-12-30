@@ -126,7 +126,7 @@ STUB
     chmod +x "$SANDBOX/bin/smartctl"
 
     # Stub: sleep — accelerates daemon loop by sleeping 0.05s
-    # At a high speed, the pause between two loops has steps of one second.
+    # The pause between two loops has steps of one second.
     cat >"$SANDBOX/bin/sleep" <<STUB
 #!/usr/bin/env bash
 [[ "\$1" != "1" ]] || exec "$real_sleep_path" 0.003
@@ -176,11 +176,12 @@ STUB
 if [[ "\$1" == "2" || "\$1" == "0.05" ]]; then
     exec "$real_sleep_path" 0.05
 fi
-# At a high speed, the pause has steps of one second. The last step is the loop.
+# The pause has steps of one second. The last step is the loop.
 seconds=\$1
 if [[ "\$1" == "1" ]]; then
     seconds=\$(sed -n 's/^CHECK_INTERVAL=\([0-9]*\).*/\1/p' "\$FAN_CONTROL_CONFIG_FILE" 2>/dev/null | tail -n 1)
-    [[ -n "\$seconds" ]] || exit 0 # The sandbox is gone
+    [[ -d "$SANDBOX" ]] || exit 0
+    seconds=\${seconds:-15} # A test can remove the config while the daemon runs
     echo step >>"$SANDBOX/pause_steps"
     ((\$(wc -l <"$SANDBOX/pause_steps") >= seconds)) || exit 0
     : >"$SANDBOX/pause_steps"
