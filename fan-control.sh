@@ -1867,19 +1867,32 @@ pause() {
     exit_if_stopped
 }
 
-# UniFi's own fan control can lower a channel a few seconds after our write: on a UNVR
-# with a drive at 51 °C, 255 was 210 again after 5 seconds. So a speed above the safe
-# speed is written again each second.
+# Write the speed again to each channel that has a lower one. A higher speed of a
+# different program stays until the next loop, because it cools more. The driver can show
+# our value although its write to the chip failed. So a speed above the safe speed is
+# written again also when it looks correct.
+lift_to_wanted_speed() {
+    local pwm_dev
+    local value
+
+    ((WANTED_PWM > 0)) || return
+    for pwm_dev in "${FAN_PWM_DEVICES[@]}"; do
+        value=""
+        read -r value 2>/dev/null <"$pwm_dev"
+        if ! [[ "$value" =~ ^[0-9]+$ ]] || ((value < WANTED_PWM + (WANTED_PWM > SAFE_PWM))); then
+            echo "$WANTED_PWM" 2>/dev/null >"$pwm_dev"
+        fi
+    done
+}
+
+# UniFi's own fan control can lower a channel a few seconds after our write. On a UNVR,
+# 255 was 210 again after 5 seconds, and 107 was about 70 for 41 % of the time.
 wait_for_next_loop() {
     local seconds_left=$((10#$CHECK_INTERVAL))
 
-    if ((WANTED_PWM <= SAFE_PWM)); then
-        pause "$CHECK_INTERVAL"
-        return
-    fi
     while ((seconds_left > 0)); do
         pause 1
-        rewrite_wanted_speed
+        lift_to_wanted_speed
         seconds_left=$((seconds_left - 1))
     done
 }
