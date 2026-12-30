@@ -357,14 +357,16 @@ is needed.
 
 A normal firmware update, yes. A factory reset, no.
 
-UniFi OS runs root as an overlay: the firmware is a read-only lower layer, and anything
-you install lands in the upper layer. Both halves of this install live there — the
-systemd unit and `/data/fan-control` — so they share one fate. A firmware update swaps
-the lower layer and leaves the upper alone.
+UniFi OS runs root as an overlay: the firmware is a read-only lower layer, and your files
+are in the upper layer. A firmware update replaces the lower layer. The two parts of this
+install stay: the systemd unit and `/data/fan-control`.
+
+We saw this on a UDM-SE and a UNVR with the update to UniFi OS 6.1.13. On both, fan-control
+started by itself less than a minute after the boot, and the settings were still there. Other
+software can disappear: on the same UDM-SE, the update removed Tailscale.
 
 What does remove it: factory reset, `reset2defaults`, re-adoption, or any recovery flow
-that rebuilds the overlay. If the service disappears and other things you installed went
-with it, that was the overlay rather than this script. Reinstall with the one-liner above.
+that rebuilds the overlay. If the service disappears, reinstall with the one-liner above.
 
 ## Project Structure
 - **fan-control.sh**: The main script that monitors temperature and controls fan speed
@@ -397,5 +399,5 @@ with it, that was the overlay rather than this script. Reinstall with the one-li
 ---
 
 **Disclaimer**: Community project - Not affiliated with Ubiquiti Inc.  
-**Compatibility**: Verified on UniFi OS 4.0.0+ | UCG-Max, UCG-Fibre, UXG-Fibre, UDM-SE, UDM-Pro-Max, UDR7, UNVR  
+**Compatibility**: Verified on UniFi OS 4.0.0+ (newest: 6.1.13 on UDM-SE and UNVR) | UCG-Max, UCG-Fibre, UXG-Fibre, UDM-SE, UDM-Pro-Max, UDR7, UNVR  
 **License**: MIT

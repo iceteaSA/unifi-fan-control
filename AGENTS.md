@@ -48,7 +48,7 @@ The sandboxed suite needs no device or root; it uses `FAN_CONTROL_*` env seams t
 
 ## Device toolchain (measured, not assumed)
 
-Measured on a UCG-Max: **bash 5.1.4 · GNU tar 1.34 (`/bin/tar`) · jq 1.6 · curl 7.74.0 · mawk 1.3.4 · smartctl 7.2 · systemd 247 · Debian 11 bullseye · aarch64 · busybox 1.30.1 present but not `tar`**. A UNVR reportedly matches on bash/jq/curl/Debian/arch; its `tar` has not been checked directly.
+Measured on a UCG-Max: **bash 5.1.4 · GNU tar 1.34 (`/bin/tar`) · jq 1.6 · curl 7.74.0 · mawk 1.3.4 · smartctl 7.2 · systemd 247 · Debian 11 bullseye · aarch64 · busybox 1.30.1 present but not `tar`**. **UniFi OS 6.1.13 has a newer base** (UDM-SE and UNVR, read 2026-12-30): bash 5.2.37 on both, and on the UDM-SE also Debian 13 trixie and GNU tar 1.35. So devices with bash 5.1 and with bash 5.2 are in use, and a change must work on both.
 
 **UniFi OS is Debian, not Alpine Linux — and the confusion has a specific cause.** UDM-SE and UNVR kernel strings read `aarch64-linux-4.19.152-ui-alpine` / `-alpine-unvr`, which is the **Annapurna Labs Alpine AL-324 SoC**, not the distro. (The UCG-Max is Qualcomm IPQ5332 and carries no such string.) That homophone produced a documented-but-false claim in this repo that BusyBox tar strips leading `/` and `../` on device. It does not: `tar` is GNU 1.34, which **preserves** traversal paths and correctly flags hardlinks. The stripping and hardlink-misreporting belong to BusyBox tar in the **Alpine CI containers** — a different parser from the one on the install path, so CI-observed tar behaviour says nothing about the device. Run `--version` on the device before building on any belief about what it ships.
 
