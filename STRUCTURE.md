@@ -34,7 +34,7 @@ The daemon is one file, from top to bottom in the sequence of the start. Each se
 | PWM device detection | `detect_pwm_devices`, `cleanup` |
 | Core functionality | `get_smoothed_temp`, `calculate_speed`, `detect_drives`, `check_drive_nodes`, `update_drive_temperature`, `set_fan_speed` |
 | State management | `update_fan_state` |
-| Main execution | `write_status_line`, `rewrite_wanted_speed`, `wait_for_next_loop`, and the loop |
+| Main execution | `write_status_line`, `rewrite_wanted_speed`, `lift_to_wanted_speed`, `wait_for_next_loop`, and the loop |
 
 ## Where to put a change
 

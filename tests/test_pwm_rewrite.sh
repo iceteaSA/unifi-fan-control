@@ -28,7 +28,8 @@ echo "  ✓ A channel that was reset in EMERGENCY is corrected after one loop"
 echo "70" >"$SANDBOX/cputemp"
 run_loops 12
 steady_pwm=$(get_pwm)
-echo 0 >"$SANDBOX/hwmon/hwmon0/pwm1"
+# A lower value would come back already during the pause.
+echo 250 >"$SANDBOX/hwmon/hwmon0/pwm1"
 : >"$SANDBOX/syslog"
 run_loops 1
 assert_eq "$(get_pwm)" "$steady_pwm" "PWM one loop after a reset in ACTIVE: "
