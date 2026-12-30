@@ -5,6 +5,13 @@ All notable changes to the UCG Max Fan Control project will be documented in thi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.10...v1.3.0) (2026-12-30)
+
+
+### Features
+
+* choose which drives and fans to control ([#75](https://github.com/iceteaSA/unifi-fan-control/issues/75)) ([fbab776](https://github.com/iceteaSA/unifi-fan-control/commit/fbab776f0b38431fe5d8437045ce52cb12aaf43b)), closes [#74](https://github.com/iceteaSA/unifi-fan-control/issues/74)
+
 ## [1.2.10](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.9...v1.2.10) (2026-12-30)
 
 
