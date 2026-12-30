@@ -371,6 +371,11 @@ journalctl -xe
 
 The drive floor is separate from the CPU curve. It starts at 50°C and reaches maximum PWM at 70°C by default. A device without a readable drive stays silent and keeps the existing CPU-only behavior.
 
+The `drives floor` line names the drive that sets the minimum fan speed. To limit
+temperature checks to specific drives, set `DRIVE_TEMP_ENABLED=true` and list their
+paths in `DRIVE_TEMP_DEVICES`, separated by commas or newlines. To check all drives again,
+set `DRIVE_TEMP_ENABLED=auto`. You can leave the list in the config.
+
 **Check**:
 ```bash
 journalctl -t fan-control -n 50 | grep "DRIVE:"
@@ -390,6 +395,13 @@ sudo systemctl restart fan-control.service
 ### Drive Read Failures
 
 **Symptoms**: `DRIVE:` lines in the log contain `read failed`, or the fans run at a constant speed although the drives are cool.
+
+With `DRIVE_TEMP_ENABLED=true`, use whole-drive paths such as `/dev/sda` or
+`/dev/nvme0n1`. If the log says `No valid paths in DRIVE_TEMP_DEVICES`, check for
+an empty list, partition names or missing `/dev/` prefixes. If it says
+`No drives match DRIVE_TEMP_DEVICES`, the paths are valid but the drives are
+missing. The daemon checks again at each drive interval. Until a selected drive
+gives its first reading, only the CPU controls the fans.
 
 | Log line | Meaning |
 |----------|---------|
@@ -766,18 +778,32 @@ script of any kind will help.
 
 ### Different PWM Device Paths
 
-Some devices may use different hwmon paths:
+To see the channel names, check both the class and device directories. The UDM-SE
+can have channels only in the second location.
 
 ```bash
-# Find your PWM device
-find /sys/class/hwmon -name "pwm*"
-
-# Update config if different
-sudo nano /data/fan-control/config
-FAN_PWM_DEVICE="/sys/class/hwmon/hwmonX/pwmY"
-
-sudo systemctl restart fan-control.service
+ls /sys/class/hwmon/hwmon*/pwm[1-9] /sys/class/hwmon/hwmon*/device/pwm[1-9] 2>/dev/null
+journalctl -t fan-control -n 100 | grep -E 'CONFIG:|DETECT:|FATAL:'
 ```
+
+Use the complete paths in manual mode. For example, two controllers can both
+have a `pwm1`. Select either or both by path.
+
+```bash
+FAN_PWM_AUTODETECT=false
+FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/pwm1,/sys/class/hwmon/hwmon1/device/pwm1"
+```
+
+If the log warns that both PWM keys are set, the nonempty list takes
+precedence. Check each path in `FAN_PWM_DEVICES`, including any on later
+lines. To return to the single path, set `FAN_PWM_DEVICES=""` and restart
+the service. Keep `FAN_PWM_DEVICE` valid for a rollback to an older release.
+
+Use the PWM value files themselves. The daemon handles the matching
+`pwmN_enable` files. A fan can read 0 RPM while starting, so verify which fans
+are connected before excluding one. If no listed channel accepts writes, check
+the paths immediately. The safe-speed command also uses the list. A nonempty
+list never falls back to another channel.
 
 ### Hardware PWM Limitations
 

@@ -8,6 +8,7 @@ set -euo pipefail
 source "$(dirname "$0")/lib/harness.sh"
 
 UNINSTALLER="$REPO_ROOT/uninstall.sh"
+export FAN_CONTROL_SCRIPT
 REAL_RM=$(command -v rm)
 UNINSTALL_OUTPUT=""
 
@@ -29,9 +30,7 @@ STUB
 printf '%s\n' "$*" >>"$SANDBOX/systemctl.log"
 # The daemon leaves its fans at the safe speed when systemd stops it.
 if [[ "$1" == "stop" ]]; then
-    for pwm_file in "$FAN_CONTROL_HWMON_BASE"/hwmon*/pwm1 "$SANDBOX"/raw-device/pwm[12]; do
-        [[ -e "$pwm_file" ]] && echo 173 >"$pwm_file"
-    done
+    FAN_CONTROL_CONFIG_FILE="$FAN_CONTROL_INSTALL_DIR/config" bash "$FAN_CONTROL_SCRIPT" --safe-speed
 fi
 exit 0
 STUB
@@ -126,15 +125,15 @@ test_configured_pwm_reset() {
     prepare_case
     mkdir -p "$FAN_CONTROL_HWMON_BASE/hwmon0" "$FAN_CONTROL_HWMON_BASE/hwmon1" "$SANDBOX/raw-device"
     ln -s "$SANDBOX/raw-device" "$FAN_CONTROL_HWMON_BASE/hwmon1/device"
-    printf '0\n' >"$FAN_CONTROL_HWMON_BASE/hwmon0/pwm1"
-    printf '0\n' >"$SANDBOX/raw-device/pwm2"
+    printf '37\n' >"$FAN_CONTROL_HWMON_BASE/hwmon0/pwm1"
+    printf '79\n' >"$SANDBOX/raw-device/pwm2"
     printf "${start}FAN_PWM_DEVICE=\"%s\"${line_end}FAN_PWM_AUTODETECT=false${line_end}" \
         "$SANDBOX/raw-device/pwm2" >"$FAN_CONTROL_INSTALL_DIR/config"
 
     run_uninstaller
 
     assert_eq "$(cat "$SANDBOX/raw-device/pwm2")" "0" "configured PWM reset: "
-    assert_eq "$(cat "$FAN_CONTROL_HWMON_BASE/hwmon0/pwm1")" "0" "class PWM reset: "
+    assert_eq "$(cat "$FAN_CONTROL_HWMON_BASE/hwmon0/pwm1")" "37" "unselected class channel: "
     assert_system_files_removed
 }
 
@@ -143,6 +142,29 @@ test_configured_pwm() {
     printf '✓ The configured PWM channel is reset\n'
     test_configured_pwm_reset '\xef\xbb\xbf' '\r\n'
     printf '✓ The configured PWM channel is reset with a config from Windows\n'
+}
+
+test_selected_pwm() {
+    prepare_case
+    local hwmon="$FAN_CONTROL_HWMON_BASE/hwmon0"
+    local raw="$SANDBOX/raw-device"
+    mkdir -p "$hwmon" "$raw"
+    ln -s "$raw" "$hwmon/device"
+    echo 88 >"$hwmon/pwm1"
+    echo 99 >"$raw/pwm2"
+    echo 37 >"$hwmon/pwm2"
+    echo 38 >"$raw/pwm1"
+    printf '\xef\xbb\xbfFAN_PWM_AUTODETECT=false\r\nFAN_PWM_DEVICES="%s,\r\n  %s"\r\nFAN_PWM_DEVICE="%s"\r\n' \
+        "$hwmon/pwm1" "$raw/pwm2" "$hwmon/pwm2" >"$FAN_CONTROL_INSTALL_DIR/config"
+
+    run_uninstaller
+
+    assert_eq "$(cat "$hwmon/pwm1")" 0 "selected class channel: "
+    assert_eq "$(cat "$raw/pwm2")" 0 "selected raw channel: "
+    assert_eq "$(cat "$hwmon/pwm2")" 37 "unused legacy path: "
+    assert_eq "$(cat "$raw/pwm1")" 38 "unselected raw channel: "
+    assert_system_files_removed
+    printf '✓ Only the listed PWM paths were reset\n'
 }
 
 test_no_pwm_devices_warns_cleanly() {
@@ -161,6 +183,7 @@ case "${UNINSTALL_CASE:-all}" in
         test_class_directory_pwm_reset
         test_raw_device_pwm_reset
         test_configured_pwm
+        test_selected_pwm
         test_no_pwm_devices_warns_cleanly
         ;;
     class)
