@@ -107,6 +107,13 @@ for reason in emergency failsafe drive; do
     lengths=$(awk 'NR > 1 { print $1 - last } { last = $1 }' "$SANDBOX/loop_starts" | sort -u)
     assert_eq "$lengths" "15" "seconds from loop to loop, reason ${reason}: "
     ((low <= 13)) || fail "${reason}: the speed was too low in ${low} of 60 seconds"
+    # The value in the file can be correct although the chip did not get it.
+    mv "$SANDBOX/other" "$SANDBOX/other.off"
+    : >"$SANDBOX/writes"
+    run_loops 4
+    writes=$(sort -u "$SANDBOX/writes" | wc -l)
+    mv "$SANDBOX/other.off" "$SANDBOX/other"
+    ((writes >= 55)) || fail "${reason}: only ${writes} writes in 60 seconds at full speed"
     echo "  ✓ Full speed holds, reason ${reason}: too low in ${low} of 60 seconds"
 done
 

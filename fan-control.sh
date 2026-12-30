@@ -1868,7 +1868,9 @@ pause() {
 }
 
 # Write the speed again to each channel that has a lower one. A higher speed of a
-# different program stays until the next loop, because it cools more.
+# different program stays until the next loop, because it cools more. The driver can show
+# our value although its write to the chip failed. So a speed above the safe speed is
+# written again also when it looks correct.
 lift_to_wanted_speed() {
     local pwm_dev
     local value
@@ -1877,7 +1879,7 @@ lift_to_wanted_speed() {
     for pwm_dev in "${FAN_PWM_DEVICES[@]}"; do
         value=""
         read -r value 2>/dev/null <"$pwm_dev"
-        if ! [[ "$value" =~ ^[0-9]+$ ]] || ((value < WANTED_PWM)); then
+        if ! [[ "$value" =~ ^[0-9]+$ ]] || ((value < WANTED_PWM + (WANTED_PWM > SAFE_PWM))); then
             echo "$WANTED_PWM" 2>/dev/null >"$pwm_dev"
         fi
     done
