@@ -200,6 +200,8 @@ UniFi has its own fan control on the UNVR, `ufcd`. We measured it on one UNVR (U
 
 Between these two times its target stayed at 100 %, and it wrote nothing for 37 hours, also with a disk at 52 °C. So the disk temperature does not tell you when the jumps start.
 
+UniFi OS 6.1.13 does the same. On 30 December, `ufcd` wrote about 70 while fan-control wanted 107, with the disks at 44 to 46 °C.
+
 The speed of `ufcd` can be higher or lower than the speed that fan-control wants. Above the safe speed (173 by default), fan-control writes its value again every second, and the high speed is normally back after about one second. At lower speeds, fan-control writes again at its next check, after 15 seconds by default.
 
 **Check**, while the fans change their speed:
@@ -721,13 +723,12 @@ ls -l /data/fan-control/ /etc/systemd/system/fan-control.service
 
 If both the unit and `/data/fan-control` are missing, the overlay was rebuilt — that is a
 factory reset, `reset2defaults`, re-adoption, or a recovery flow, not a routine firmware
-update. UniFi OS keeps the firmware as a read-only lower layer and everything you install
-in an upper layer, and both halves of this install live in that upper layer. A normal
-update replaces the lower layer only.
+update. UniFi OS keeps the firmware as a read-only lower layer and your files in an upper
+layer. A normal update keeps the two parts of this install, but it can remove other software.
+The update to UniFi OS 6.1.13 removed Tailscale from a UDM-SE, and fan-control continued to run.
 
-A useful tell: if other things you installed vanished at the same time, it was the
-overlay, not this project. Reinstall with the one-liner in the README; your config comes
-back only if `/data/fan-control/config` survived.
+Reinstall with the one-liner in the README. Your config comes back only if
+`/data/fan-control/config` survived.
 
 ### Unsupported hardware: UniFi switches (USW line)
 
