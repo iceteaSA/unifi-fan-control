@@ -81,7 +81,7 @@ reset_detected_pwm() {
     if [[ "$reset_ok" == false ]]; then
         echo "Warning: No PWM devices found to reset"
     fi
-)
+) || echo "Warning: Could not read the settings, so the fans keep their speed"
 
 # Remove system files
 echo "Removing system files..."

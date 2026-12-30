@@ -202,7 +202,7 @@ Between these two times its target stayed at 100 %, and it wrote nothing for 37 
 
 UniFi OS 6.1.13 does the same. On 30 December, `ufcd` wrote about 70 while fan-control wanted 107, with the disks at 44 to 46 °C.
 
-The speed of `ufcd` can be higher or lower than the speed that fan-control wants. Since v1.2.10, fan-control looks each second. If the speed is lower than it wants, its own speed is normally back after about one second. If the speed is higher, it stays until the next check, after 15 seconds by default, because more air does no harm. Before v1.2.10, a speed of 173 or less could stay too low until the next check.
+The speed of `ufcd` can be higher or lower than the speed that fan-control wants. Since v1.2.10, fan-control looks each second. If the speed is lower than it wants, its own speed is normally back after one second, sometimes after two or three. If the speed is higher, it stays until the next check, after 15 seconds by default, because more air does no harm. Before v1.2.10, a speed of 173 or less could stay too low until the next check.
 
 **Check**, while the fans change their speed:
 ```bash

@@ -167,6 +167,19 @@ test_selected_pwm() {
     printf '✓ Only the listed PWM paths were reset\n'
 }
 
+# Bash leaves the shell on this error, also inside eval. The files must still go.
+test_unreadable_settings() {
+    prepare_case
+    mkdir -p "$FAN_CONTROL_HWMON_BASE/hwmon0"
+    echo "MIN_TEMP=\"\${NO_SUCH_NAME:?missing}\"" >"$FAN_CONTROL_INSTALL_DIR/config"
+
+    run_uninstaller
+
+    assert_contains "$UNINSTALL_OUTPUT" "Warning: Could not read the settings"
+    assert_system_files_removed
+    printf '✓ Settings that Bash cannot read do not stop the uninstall\n'
+}
+
 test_no_pwm_devices_warns_cleanly() {
     prepare_case
     mkdir -p "$FAN_CONTROL_HWMON_BASE/hwmon0"
@@ -184,6 +197,7 @@ case "${UNINSTALL_CASE:-all}" in
         test_raw_device_pwm_reset
         test_configured_pwm
         test_selected_pwm
+        test_unreadable_settings
         test_no_pwm_devices_warns_cleanly
         ;;
     class)
