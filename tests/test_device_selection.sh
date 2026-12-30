@@ -201,6 +201,22 @@ assert_eq "$(cat "$hwmon/pwm2_enable")" 2 "unselected class mode: "
 cleanup_sandbox
 echo "  ✓ The probe, periodic check, emergency and safe speed use the exact PWM paths"
 
+# The daemon looks for a missing channel every 10 loops. A stop before that must reach it too.
+setup_sandbox
+use_stepped_clock
+hwmon="$FAN_CONTROL_HWMON_BASE/hwmon0"
+cat >>"$SANDBOX/config" <<EOF
+FAN_PWM_AUTODETECT=false
+FAN_PWM_DEVICES="$hwmon/pwm1,$hwmon/pwm5"
+EOF
+start_daemon
+run_loops 1
+echo 0 >"$hwmon/pwm5"
+stop_daemon
+assert_eq "$(cat "$hwmon/pwm5")" 173 "listed channel that came back just before a stop: "
+cleanup_sandbox
+echo "  ✓ A stop also reaches a listed channel that came back since the last check"
+
 setup_sandbox
 hwmon="$FAN_CONTROL_HWMON_BASE/hwmon0"
 echo 7 >"$hwmon/pwm1"
