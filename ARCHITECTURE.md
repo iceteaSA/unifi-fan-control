@@ -28,7 +28,7 @@ Each loop does these steps, and then waits for `CHECK_INTERVAL` seconds:
 1. Read the CPU temperature and smooth it.
 2. Read the drive temperatures, if `DRIVE_CHECK_INTERVAL` is over.
 3. Select the state and the speed.
-4. Write the speed to each channel. The daemon writes it also when it did not change, because the firmware can reset a channel. Above the safe speed, it writes the speed again each second during the pause (`wait_for_next_loop`), because UniFi's own fan control can lower it.
+4. Write the speed to each channel. The daemon writes it also when it did not change, because the firmware can reset a channel. UniFi's own fan control can change it too. Thus, during the pause (`wait_for_next_loop`), the daemon reads each channel each second and lifts a channel that is lower than the wanted speed (`lift_to_wanted_speed`). A higher speed stays until the next loop. Above the safe speed, the daemon writes each second also when the value looks correct.
 5. Replace the status line in `/run/fan-control.status`.
 6. After each 10 loops, look for the fan channels again.
 

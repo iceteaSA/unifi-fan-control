@@ -5,11 +5,12 @@ All notable changes to the UCG Max Fan Control project will be documented in thi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.10](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.9...v1.2.10) (2026-12-30)
 
-### Added
 
-* Select drives and fan channels by full path with `DRIVE_TEMP_DEVICES` and `FAN_PWM_DEVICES`. Automatic detection remains the default. Existing single fan and drive monitoring settings work without a configuration migration. ([#74](https://github.com/iceteaSA/unifi-fan-control/issues/74))
+### Bug Fixes
+
+* keep the fans at least at the wanted speed on a UNVR ([#78](https://github.com/iceteaSA/unifi-fan-control/issues/78)) ([5046b93](https://github.com/iceteaSA/unifi-fan-control/commit/5046b93157c0bc15eb168d341ccaea7b2fc18f1b))
 
 ## [1.2.9](https://github.com/iceteaSA/unifi-fan-control/compare/v1.2.8...v1.2.9) (2026-12-28)
 
