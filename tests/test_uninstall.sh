@@ -154,7 +154,7 @@ test_selected_pwm() {
     echo 99 >"$raw/pwm2"
     echo 37 >"$hwmon/pwm2"
     echo 38 >"$raw/pwm1"
-    printf '\xef\xbb\xbfFAN_PWM_AUTODETECT=false\r\nFAN_PWM_DEVICES="%s, %s"\r\nFAN_PWM_DEVICE="%s"\r\n' \
+    printf '\xef\xbb\xbfFAN_PWM_AUTODETECT=false\r\nFAN_PWM_DEVICES="%s,\r\n  %s"\r\nFAN_PWM_DEVICE="%s"\r\n' \
         "$hwmon/pwm1" "$raw/pwm2" "$hwmon/pwm2" >"$FAN_CONTROL_INSTALL_DIR/config"
 
     run_uninstaller

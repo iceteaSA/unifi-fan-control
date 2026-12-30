@@ -33,7 +33,7 @@ done
 
 declare -a required_params=(
     "MIN_PWM" "MAX_PWM" "MIN_TEMP" "MAX_TEMP" "HYSTERESIS"
-    "CHECK_INTERVAL" "TAPER_MINS" "FAN_PWM_AUTODETECT" "FAN_PWM_DEVICES"
+    "CHECK_INTERVAL" "TAPER_MINS" "FAN_PWM_AUTODETECT" "FAN_PWM_DEVICE" "FAN_PWM_DEVICES"
     "OPTIMAL_PWM_FILE" "MAX_PWM_STEP" "DEADBAND" "ALPHA" "LEARNING_RATE"
     "DRIVE_TEMP_ENABLED" "DRIVE_TEMP_DEVICES" "DRIVE_MIN_TEMP" "DRIVE_MAX_TEMP" "DRIVE_CHECK_INTERVAL"
 )
@@ -43,9 +43,9 @@ for param in "${required_params[@]}"; do
     fi
 done
 
-grep -q '^FAN_PWM_DEVICE=' "$SANDBOX/config" && fail "fresh config contains the legacy PWM key"
-grep -Fq "FAN_PWM_DEVICES=\"$FAN_CONTROL_HWMON_BASE/hwmon0/pwm1\"" "$SANDBOX/config" || fail "wrong default PWM path"
-echo "  ✓ Scenario ${scenario}: Fresh config created with all 19 parameters"
+grep -q '^FAN_PWM_DEVICES=""' "$SANDBOX/config" || fail "expected empty PWM list"
+grep -Fq "FAN_PWM_DEVICE=\"$FAN_CONTROL_HWMON_BASE/hwmon0/pwm1\"" "$SANDBOX/config" || fail "wrong default PWM path"
+echo "  ✓ Scenario ${scenario}: Fresh config created with all 20 parameters"
 
 stop_daemon
 cleanup_sandbox
@@ -82,8 +82,8 @@ min_temp=$(grep "^MIN_TEMP=" "$SANDBOX/config" | cut -d= -f2 | awk '{print $1}')
 assert_eq "$min_temp" "60" "MIN_TEMP should be clamped to default (60), got "
 assert_eq "$(stat -c%a "$SANDBOX/config")" "600" "corrected config mode: "
 
-grep -Fq "FAN_PWM_DEVICES=\"$SANDBOX/hwmon/hwmon0/pwm2\"" "$SANDBOX/config" || fail "lost legacy PWM path"
-grep -q '^FAN_PWM_DEVICE=' "$SANDBOX/config" && fail "correction wrote both PWM keys"
+grep -Fq "FAN_PWM_DEVICE=\"$SANDBOX/hwmon/hwmon0/pwm2\"" "$SANDBOX/config" || fail "lost legacy PWM path"
+grep -q '^FAN_PWM_DEVICES=""' "$SANDBOX/config" || fail "expected empty PWM list"
 echo "  ✓ Scenario ${scenario}: Corrupt numeric value clamped to default"
 
 stop_daemon
@@ -159,11 +159,11 @@ for param in "${required_params[@]}"; do
     grep -q "^${param}=" "$SANDBOX/config" || fail "migration rewrite removed ${param}"
 done
 grep -q 'MIGRATE: FAN_PWM_DEVICE reset to default' "$SANDBOX/syslog" || fail "stale path did not migrate"
-grep -Fq "FAN_PWM_DEVICES=\"$FAN_CONTROL_HWMON_BASE/hwmon0/pwm1\"" "$SANDBOX/config" || fail "stale path was not reset"
-grep -q '^FAN_PWM_DEVICE=' "$SANDBOX/config" && fail "migration wrote both PWM keys"
+grep -Fq "FAN_PWM_DEVICE=\"$FAN_CONTROL_HWMON_BASE/hwmon0/pwm1\"" "$SANDBOX/config" || fail "stale path was not reset"
+grep -q '^FAN_PWM_DEVICES=""' "$SANDBOX/config" || fail "expected empty PWM list"
 grep -q '^DRIVE_TEMP_DEVICES="/dev/sdb,/dev/sdc"' "$SANDBOX/config" || fail "lost drive selection"
 
-echo "  ✓ Scenario ${scenario}: Migration rewrite preserves all 19 parameters"
+echo "  ✓ Scenario ${scenario}: Migration rewrite preserves all 20 parameters"
 
 stop_daemon
 cleanup_sandbox
@@ -206,7 +206,7 @@ done
 grep -q '^FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/pwm1,/sys/class/hwmon/hwmon1/pwm1"' "$SANDBOX/config" || fail "lost PWM selection"
 grep -q '^DRIVE_TEMP_DEVICES="/dev/sdb,/dev/sdc"' "$SANDBOX/config" || fail "lost drive selection"
 
-echo "  ✓ Scenario ${scenario}: Oversized values use defaults and the rewrite keeps all 19 parameters"
+echo "  ✓ Scenario ${scenario}: Oversized values use defaults and the rewrite keeps all 20 parameters"
 
 stop_daemon
 cleanup_sandbox

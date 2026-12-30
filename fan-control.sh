@@ -24,15 +24,16 @@ UPTIME_FILE="${FAN_CONTROL_UPTIME_FILE:-/proc/uptime}"
 PID_FILE="${FAN_CONTROL_PID_FILE:-/var/run/fan-control.pid}"
 
 # Define default configuration values
-DEFAULT_MIN_PWM=91                                    # Minimum active fan speed (0-255)
-DEFAULT_MAX_PWM=255                                   # Maximum fan speed (0-255)
-DEFAULT_MIN_TEMP=60                                   # Base threshold (°C)
-DEFAULT_MAX_TEMP=85                                   # Critical temperature (°C)
-DEFAULT_HYSTERESIS=5                                  # Temperature buffer (°C)
-DEFAULT_CHECK_INTERVAL=15                             # Base check interval (seconds)
-DEFAULT_TAPER_MINS=90                                 # Cool-down duration (minutes)
-DEFAULT_FAN_PWM_AUTODETECT=true                       # Auto-detect all active fan PWM channels
-DEFAULT_FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/pwm1" # Manual PWM paths when FAN_PWM_AUTODETECT=false
+DEFAULT_MIN_PWM=91                               # Minimum active fan speed (0-255)
+DEFAULT_MAX_PWM=255                              # Maximum fan speed (0-255)
+DEFAULT_MIN_TEMP=60                              # Base threshold (°C)
+DEFAULT_MAX_TEMP=85                              # Critical temperature (°C)
+DEFAULT_HYSTERESIS=5                             # Temperature buffer (°C)
+DEFAULT_CHECK_INTERVAL=15                        # Base check interval (seconds)
+DEFAULT_TAPER_MINS=90                            # Cool-down duration (minutes)
+DEFAULT_FAN_PWM_AUTODETECT=true                  # Auto-detect all active fan PWM channels
+DEFAULT_FAN_PWM_DEVICE="$HWMON_BASE/hwmon0/pwm1" # Single manual channel
+DEFAULT_FAN_PWM_DEVICES=""                       # Optional list of manual channels
 DEFAULT_OPTIMAL_PWM_FILE="${FAN_CONTROL_OPTIMAL_PWM_FILE:-/data/fan-control/optimal_pwm}"
 DEFAULT_MAX_PWM_STEP=25 # Max PWM change per adjustment
 DEFAULT_DEADBAND=1      # Temp stability threshold (°C)
@@ -126,15 +127,16 @@ read_device_list() {
     # Only an empty list uses the legacy path. An invalid entry must never
     # send a write to another channel.
     if [[ "$setting" == FAN_PWM_DEVICES && -z "$FAN_PWM_DEVICES" ]]; then
-        devices=("${FAN_PWM_DEVICE:-$DEFAULT_FAN_PWM_DEVICES}")
+        devices=("${FAN_PWM_DEVICE:-$DEFAULT_FAN_PWM_DEVICE}")
         return
     fi
 
     devices=()
-    IFS=, read -r -a entries <<<"${!setting}"
+    IFS=, read -r -a entries <<<"${!setting//$'\n'/,}"
     for device in "${entries[@]}"; do
         device=${device#"${device%%[![:blank:]]*}"}
         device=${device%"${device##*[![:blank:]]}"}
+        [[ -n "$device" ]] || continue
         if [[ "$setting" == FAN_PWM_DEVICES ]]; then
             if [[ ! "$device" =~ ^/([^/]+/)*pwm[1-9][0-9]*$ || "$device" == */../* ]]; then
                 logger -t fan-control "CONFIG: Ignoring invalid PWM path in $setting: $device"
@@ -301,14 +303,15 @@ HYSTERESIS=$DEFAULT_HYSTERESIS           # Temperature buffer (°C)
 CHECK_INTERVAL=$DEFAULT_CHECK_INTERVAL      # Base check interval (seconds)
 TAPER_MINS=$DEFAULT_TAPER_MINS          # Cool-down duration (minutes)
 FAN_PWM_AUTODETECT=$DEFAULT_FAN_PWM_AUTODETECT  # Auto-detect all active fan PWM channels
-FAN_PWM_DEVICES="$DEFAULT_FAN_PWM_DEVICES"  # Comma-separated PWM paths when FAN_PWM_AUTODETECT is false
+FAN_PWM_DEVICE="$DEFAULT_FAN_PWM_DEVICE"  # Single manual path when FAN_PWM_DEVICES is empty
+FAN_PWM_DEVICES="$DEFAULT_FAN_PWM_DEVICES"  # PWM paths separated by commas or newlines when FAN_PWM_AUTODETECT is false
 OPTIMAL_PWM_FILE="$DEFAULT_OPTIMAL_PWM_FILE"
 MAX_PWM_STEP=$DEFAULT_MAX_PWM_STEP        # Max PWM change per adjustment
 DEADBAND=$DEFAULT_DEADBAND             # Temp stability threshold (°C)
 ALPHA=$DEFAULT_ALPHA               # Smoothing factor, lower values make the smoothed temp follow raw temp more closely (0-100)
 LEARNING_RATE=$DEFAULT_LEARNING_RATE        # PWM optimization step size
 DRIVE_TEMP_ENABLED=$DEFAULT_DRIVE_TEMP_ENABLED  # auto checks all drives, true checks listed drives, false skips checks
-DRIVE_TEMP_DEVICES="$DEFAULT_DRIVE_TEMP_DEVICES"  # Comma-separated drive paths when DRIVE_TEMP_ENABLED is true
+DRIVE_TEMP_DEVICES="$DEFAULT_DRIVE_TEMP_DEVICES"  # Drive paths separated by commas or newlines when DRIVE_TEMP_ENABLED is true
 DRIVE_MIN_TEMP=$DEFAULT_DRIVE_MIN_TEMP
 DRIVE_MAX_TEMP=$DEFAULT_DRIVE_MAX_TEMP
 DRIVE_CHECK_INTERVAL=$DEFAULT_DRIVE_CHECK_INTERVAL
@@ -371,11 +374,10 @@ check_param "HYSTERESIS" "$DEFAULT_HYSTERESIS" "# Temperature buffer (°C)"
 check_param "CHECK_INTERVAL" "$DEFAULT_CHECK_INTERVAL" "# Base check interval (seconds)"
 check_param "TAPER_MINS" "$DEFAULT_TAPER_MINS" "# Cool-down duration (minutes)"
 check_param "FAN_PWM_AUTODETECT" "$DEFAULT_FAN_PWM_AUTODETECT" "# Auto-detect all active fan PWM channels"
-# A legacy path already supplies the manual setting. Leave it in the file as is.
-if ! config_has_param FAN_PWM_DEVICE; then
-    check_param "FAN_PWM_DEVICES" "\"$DEFAULT_FAN_PWM_DEVICES\"" "# Comma-separated PWM paths when FAN_PWM_AUTODETECT is false"
-elif config_has_param FAN_PWM_DEVICES; then
-    logger -t fan-control "WARNING: Both FAN_PWM_DEVICES and FAN_PWM_DEVICE are set. FAN_PWM_DEVICES takes precedence when nonempty"
+check_param "FAN_PWM_DEVICE" "\"$DEFAULT_FAN_PWM_DEVICE\"" "# Single manual path when FAN_PWM_DEVICES is empty"
+check_param "FAN_PWM_DEVICES" "\"$DEFAULT_FAN_PWM_DEVICES\"" "# PWM paths separated by commas or newlines when FAN_PWM_AUTODETECT is false"
+if [[ "$FAN_PWM_AUTODETECT" == false && -n "$FAN_PWM_DEVICES" && -n "$FAN_PWM_DEVICE" ]] && config_has_param FAN_PWM_DEVICE; then
+    logger -t fan-control "WARNING: Both FAN_PWM_DEVICES and FAN_PWM_DEVICE are set. FAN_PWM_DEVICES takes precedence"
 fi
 check_param "OPTIMAL_PWM_FILE" "\"$DEFAULT_OPTIMAL_PWM_FILE\"" "# Optimal PWM file path"
 check_param "MAX_PWM_STEP" "$DEFAULT_MAX_PWM_STEP" "# Max PWM change per adjustment"
@@ -383,7 +385,7 @@ check_param "DEADBAND" "$DEFAULT_DEADBAND" "# Temp stability threshold (°C)"
 check_param "ALPHA" "$DEFAULT_ALPHA" "# Smoothing factor (0-100)"
 check_param "LEARNING_RATE" "$DEFAULT_LEARNING_RATE" "# PWM optimization step size"
 check_param "DRIVE_TEMP_ENABLED" "$DEFAULT_DRIVE_TEMP_ENABLED" "# auto checks all drives, true checks listed drives, false skips checks"
-check_param "DRIVE_TEMP_DEVICES" "\"$DEFAULT_DRIVE_TEMP_DEVICES\"" "# Comma-separated drive paths when DRIVE_TEMP_ENABLED is true"
+check_param "DRIVE_TEMP_DEVICES" "\"$DEFAULT_DRIVE_TEMP_DEVICES\"" "# Drive paths separated by commas or newlines when DRIVE_TEMP_ENABLED is true"
 check_param "DRIVE_MIN_TEMP" "$DEFAULT_DRIVE_MIN_TEMP" "# Drive temperature where PWM floor begins (°C)"
 check_param "DRIVE_MAX_TEMP" "$DEFAULT_DRIVE_MAX_TEMP" "# Drive temperature where PWM floor reaches maximum (°C)"
 check_param "DRIVE_CHECK_INTERVAL" "$DEFAULT_DRIVE_CHECK_INTERVAL" "# Drive temperature polling interval (seconds)"
@@ -447,10 +449,10 @@ migrate_config() {
     # With auto-detection, this is no longer needed — reset to the standard default
     # so users aren't confused by a stale raw path when FAN_PWM_AUTODETECT=true.
     if [[ "$FAN_PWM_AUTODETECT" != "false" ]] && ! config_has_param FAN_PWM_DEVICES &&
-        [[ -n "$FAN_PWM_DEVICE" && "$FAN_PWM_DEVICE" != "$DEFAULT_FAN_PWM_DEVICES" ]] &&
+        [[ -n "$FAN_PWM_DEVICE" && "$FAN_PWM_DEVICE" != "$DEFAULT_FAN_PWM_DEVICE" ]] &&
         [[ "$FAN_PWM_DEVICE" != "/sys/class/hwmon/hwmon0/pwm1" ]]; then
         migration_reasons+=("FAN_PWM_DEVICE reset to default (was: $FAN_PWM_DEVICE)")
-        FAN_PWM_DEVICES="$DEFAULT_FAN_PWM_DEVICES"
+        FAN_PWM_DEVICE="$DEFAULT_FAN_PWM_DEVICE"
         needs_migration=true
     fi
 
@@ -471,14 +473,15 @@ HYSTERESIS=$HYSTERESIS           # Temperature buffer (°C)
 CHECK_INTERVAL=$CHECK_INTERVAL      # Base check interval (seconds)
 TAPER_MINS=$TAPER_MINS          # Cool-down duration (minutes)
 FAN_PWM_AUTODETECT=$FAN_PWM_AUTODETECT  # Auto-detect all active fan PWM channels
-FAN_PWM_DEVICES="$FAN_PWM_DEVICES"  # Comma-separated PWM paths when FAN_PWM_AUTODETECT is false
+FAN_PWM_DEVICE="$FAN_PWM_DEVICE"  # Single manual path when FAN_PWM_DEVICES is empty
+FAN_PWM_DEVICES="$FAN_PWM_DEVICES"  # PWM paths separated by commas or newlines when FAN_PWM_AUTODETECT is false
 OPTIMAL_PWM_FILE="$OPTIMAL_PWM_FILE"
 MAX_PWM_STEP=$MAX_PWM_STEP        # Max PWM change per adjustment
 DEADBAND=$DEADBAND             # Temp stability threshold (°C)
 ALPHA=$ALPHA               # Smoothing factor (0-100)
 LEARNING_RATE=$LEARNING_RATE        # PWM optimization step size
 DRIVE_TEMP_ENABLED=$DRIVE_TEMP_ENABLED  # auto checks all drives, true checks listed drives, false skips checks
-DRIVE_TEMP_DEVICES="$DRIVE_TEMP_DEVICES"  # Comma-separated drive paths when DRIVE_TEMP_ENABLED is true
+DRIVE_TEMP_DEVICES="$DRIVE_TEMP_DEVICES"  # Drive paths separated by commas or newlines when DRIVE_TEMP_ENABLED is true
 DRIVE_MIN_TEMP=$DRIVE_MIN_TEMP
 DRIVE_MAX_TEMP=$DRIVE_MAX_TEMP
 DRIVE_CHECK_INTERVAL=$DRIVE_CHECK_INTERVAL
@@ -556,14 +559,15 @@ HYSTERESIS=$HYSTERESIS           # Temperature buffer (°C)
 CHECK_INTERVAL=$CHECK_INTERVAL      # Base check interval (seconds)
 TAPER_MINS=$TAPER_MINS          # Cool-down duration (minutes)
 FAN_PWM_AUTODETECT=$FAN_PWM_AUTODETECT  # Auto-detect all active fan PWM channels
-FAN_PWM_DEVICES="${FAN_PWM_DEVICES:-$FAN_PWM_DEVICE}"  # Comma-separated PWM paths when FAN_PWM_AUTODETECT is false
+FAN_PWM_DEVICE="$FAN_PWM_DEVICE"  # Single manual path when FAN_PWM_DEVICES is empty
+FAN_PWM_DEVICES="$FAN_PWM_DEVICES"  # PWM paths separated by commas or newlines when FAN_PWM_AUTODETECT is false
 OPTIMAL_PWM_FILE="$OPTIMAL_PWM_FILE"
 MAX_PWM_STEP=$MAX_PWM_STEP        # Max PWM change per adjustment
 DEADBAND=$DEADBAND             # Temp stability threshold (°C)
 ALPHA=$ALPHA               # Smoothing factor (0-100)
 LEARNING_RATE=$LEARNING_RATE        # PWM optimization step size
 DRIVE_TEMP_ENABLED=$DRIVE_TEMP_ENABLED  # auto checks all drives, true checks listed drives, false skips checks
-DRIVE_TEMP_DEVICES="$DRIVE_TEMP_DEVICES"  # Comma-separated drive paths when DRIVE_TEMP_ENABLED is true
+DRIVE_TEMP_DEVICES="$DRIVE_TEMP_DEVICES"  # Drive paths separated by commas or newlines when DRIVE_TEMP_ENABLED is true
 DRIVE_MIN_TEMP=$DRIVE_MIN_TEMP
 DRIVE_MAX_TEMP=$DRIVE_MAX_TEMP
 DRIVE_CHECK_INTERVAL=$DRIVE_CHECK_INTERVAL
@@ -796,8 +800,7 @@ detect_pwm_devices() {
         fi
     done
 
-    # The legacy single path has always skipped the two-second spin-up.
-    if [[ "$is_initial_detection" == true && ("$FAN_PWM_AUTODETECT" != false || -n "$FAN_PWM_DEVICES") ]]; then
+    if [[ "$is_initial_detection" == true ]]; then
         if [[ ${#writable[@]} -eq 0 ]]; then
             logger -t fan-control "FATAL: No writable PWM devices found"
             exit 1
@@ -882,10 +885,28 @@ KNOWN_PWM_DEVICES=("${MANUAL_PWM_DEVICES[@]}") # Include a late channel in the s
 declare -A PWM_DEVICE_STATUS=()
 PWM_DETECTION_INITIALIZED=false
 PWM_RECHECK_LOOPS=10
-if [[ "$FAN_PWM_AUTODETECT" == false ]]; then
-    logger -t fan-control "DETECT: Auto-detect disabled, using configured devices: ${MANUAL_PWM_DEVICES[*]}"
+# Keep a single manual path active even if it disappears during a recheck.
+if [[ "$FAN_PWM_AUTODETECT" == false && -z "$FAN_PWM_DEVICES" ]]; then
+    FAN_PWM_DEVICE=${FAN_PWM_DEVICE:-$DEFAULT_FAN_PWM_DEVICE}
+    # Manual override — validate the configured single device
+    logger -t fan-control "DETECT: Auto-detect disabled, using configured device: $FAN_PWM_DEVICE"
+    _current_val=$(cat "$FAN_PWM_DEVICE" 2>/dev/null) || {
+        logger -t fan-control "FATAL: PWM device $FAN_PWM_DEVICE not readable"
+        exit 1
+    }
+    set_manual_mode "$FAN_PWM_DEVICE"
+    if ! echo "$_current_val" 2>/dev/null >"$FAN_PWM_DEVICE"; then
+        logger -t fan-control "FATAL: PWM device $FAN_PWM_DEVICE not writable"
+        exit 1
+    fi
+    unset _current_val
+    CONTROLLED_PWM_DEVICES=("$FAN_PWM_DEVICE")
+else
+    if [[ "$FAN_PWM_AUTODETECT" == false ]]; then
+        logger -t fan-control "DETECT: Auto-detect disabled, using configured devices: ${MANUAL_PWM_DEVICES[*]}"
+    fi
+    detect_pwm_devices
 fi
-detect_pwm_devices
 
 # Ensure directories for state files exist
 state_dirs=("$(dirname "$OPTIMAL_PWM_FILE")")
@@ -1976,10 +1997,12 @@ while true; do
     rewrite_wanted_speed
     write_status_line
 
-    pwm_recheck_counter=$((pwm_recheck_counter + 1))
-    if ((pwm_recheck_counter >= PWM_RECHECK_LOOPS)); then
-        detect_pwm_devices
-        pwm_recheck_counter=0
+    if [[ "$FAN_PWM_AUTODETECT" != false || -n "$FAN_PWM_DEVICES" ]]; then
+        pwm_recheck_counter=$((pwm_recheck_counter + 1))
+        if ((pwm_recheck_counter >= PWM_RECHECK_LOOPS)); then
+            detect_pwm_devices
+            pwm_recheck_counter=0
+        fi
     fi
 
     # Log status every 10 iterations

@@ -128,7 +128,7 @@ MAX_PWM_STEP=25   # Maximum speed change in one loop, to keep the fan quiet
 # Drive Temperature Floor
 # auto checks all drives, true checks listed drives, false skips drive checks
 DRIVE_TEMP_ENABLED=auto
-DRIVE_TEMP_DEVICES=""    # Comma-separated drive paths when DRIVE_TEMP_ENABLED is true
+DRIVE_TEMP_DEVICES=""    # Drive paths separated by commas or newlines
 DRIVE_MIN_TEMP=50        # Start raising the PWM floor (°C)
 DRIVE_MAX_TEMP=70        # Reach maximum PWM (°C)
 DRIVE_CHECK_INTERVAL=60  # Drive temperature polling interval (seconds)
@@ -142,10 +142,11 @@ TAPER_MINS=90     # Cool-down duration (minutes)
 CHECK_INTERVAL=15 # Temperature check frequency (seconds)
 
 # Auto-detects all active fan channels by default (recommended)
-# Set to false to use FAN_PWM_DEVICES as manual override instead
+# Set to false for manual selection
 FAN_PWM_AUTODETECT=true
 # Only used when FAN_PWM_AUTODETECT=false
-FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/pwm1"  # Comma-separated PWM paths when FAN_PWM_AUTODETECT is false
+FAN_PWM_DEVICE="/sys/class/hwmon/hwmon0/pwm1"  # Single manual channel
+FAN_PWM_DEVICES=""                             # Optional list of manual channels
 OPTIMAL_PWM_FILE="/data/fan-control/optimal_pwm"
 ```
 
@@ -159,15 +160,16 @@ systemctl restart fan-control.service
 ### Choose drives and fan channels
 
 Choose drives and fan channels independently in `/data/fan-control/config`.
-Use one full path or a quoted list of paths separated by commas. Replace the
-example paths with those on your device.
+Use one full path or a quoted list of paths separated by commas or newlines.
+Replace the example paths with those on your device.
 
 ```bash
 DRIVE_TEMP_ENABLED=true
 DRIVE_TEMP_DEVICES="/dev/sda,/dev/nvme0n1"
 
 FAN_PWM_AUTODETECT=false
-FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/device/pwm1,/sys/class/hwmon/hwmon1/device/pwm1"
+FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/device/pwm1
+                 /sys/class/hwmon/hwmon1/device/pwm1"
 ```
 
 | Setting | Behaviour |
@@ -176,24 +178,29 @@ FAN_PWM_DEVICES="/sys/class/hwmon/hwmon0/device/pwm1,/sys/class/hwmon/hwmon1/dev
 | `DRIVE_TEMP_ENABLED=true` | Check only the drives in `DRIVE_TEMP_DEVICES`. An empty list gives a warning and leaves cooling to the CPU curve. |
 | `DRIVE_TEMP_ENABLED=false` | Skip drive checks. |
 | `FAN_PWM_AUTODETECT=true` | Detect writable PWM channels automatically. Ignore the manual paths. |
-| `FAN_PWM_AUTODETECT=false` | Control the paths in `FAN_PWM_DEVICES`. The default is `/sys/class/hwmon/hwmon0/pwm1`. |
+| `FAN_PWM_AUTODETECT=false` | Use `FAN_PWM_DEVICE` for one channel or fill in `FAN_PWM_DEVICES` to override it. |
 
 The hottest monitored drive sets the minimum fan speed. The CPU curve still
 applies. Check the paths again after a disk or hardware change.
 
 **Check the PWM paths before restarting.** If none of the selected channels
 is writable, the service cannot start. Manual selection also applies to the
-startup probe, safe-speed writes and uninstall. When you change the list, the
-running daemon still uses its previous selection as it stops.
+startup probe, safe-speed writes and uninstall. Restart the service after
+changing the list. If you uninstall before restarting, a previously selected
+channel can stay at the safe speed.
 
-**Existing configs** can keep `FAN_PWM_DEVICE` for a single fan. To select
-multiple channels, rename that key to `FAN_PWM_DEVICES` and add the paths.
-If both keys exist, the daemon logs a warning and uses the plural list unless
-it is empty, in which case it uses the legacy path.
+**Single manual fan.** Leave `FAN_PWM_DEVICES=""` to control `FAN_PWM_DEVICE`
+directly. The daemon skips the startup probe and periodic detection, so it
+can resume cooling as soon as the path becomes writable again.
+
+**Manual list.** A nonempty `FAN_PWM_DEVICES` takes precedence, even for one
+path. The daemon probes the listed channels and retries missing ones every
+10 loops. Keep a valid `FAN_PWM_DEVICE` for older releases that only read
+the single path.
 
 With `DRIVE_TEMP_ENABLED=true`, omitting `DRIVE_TEMP_DEVICES` keeps checking
 all drives as before. Setting `DRIVE_TEMP_DEVICES=""` explicitly selects no
-drives. The daemon handles both legacy settings in memory.
+drives.
 
 ## Operational Overview
 | State       | Trigger Condition          | Exit Condition                   | Behavior                          |
@@ -392,7 +399,7 @@ curl -fsSL https://raw.githubusercontent.com/iceteaSA/unifi-fan-control/main/ins
 The installer leaves `/data/fan-control/config` in place. At startup the daemon
 can append missing required settings or rewrite the file to correct invalid
 values or reset a stale legacy PWM path in automatic mode. A full rewrite
-replaces custom comments and uses only `FAN_PWM_DEVICES`.
+replaces custom comments and keeps both PWM settings.
 
 ### Does it survive a UniFi OS update?
 

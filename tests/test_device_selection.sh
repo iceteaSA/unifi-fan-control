@@ -41,7 +41,8 @@ setup_sandbox
 use_stepped_clock
 drives=$FAN_CONTROL_DRIVE_DEV_DIR
 echo DRIVE_TEMP_ENABLED=true >>"$SANDBOX/config"
-echo "DRIVE_TEMP_DEVICES=\"$drives/sdb, $drives/nvme0n1, sda, $drives/sda1, $drives/sdb\"" >>"$SANDBOX/config"
+echo "DRIVE_TEMP_DEVICES=\"$drives/sdb,
+    $drives/nvme0n1, sda, $drives/sda1, $drives/sdb\"" >>"$SANDBOX/config"
 touch "$drives/sda" "$drives/sda1" "$drives/sdb" "$drives/nvme0n1"
 echo '{"temperature":{"current":80}}' >"$SANDBOX/smartctl_response_sda"
 echo '{"temperature":{"current":55}}' >"$SANDBOX/smartctl_response_sdb"
@@ -68,28 +69,61 @@ touch "$FAN_CONTROL_DRIVE_DEV_DIR/sda"
 echo '{"temperature":{"current":57}}' >"$SANDBOX/smartctl_response"
 sed -e 's/^FAN_PWM_AUTODETECT=true/FAN_PWM_AUTODETECT=false/' \
     -e 's/^DRIVE_TEMP_ENABLED=auto/DRIVE_TEMP_ENABLED=true/' \
-    -e '/^DRIVE_TEMP_DEVICES=/d' -e '/^FAN_PWM_DEVICES=/d' "$SANDBOX/config" >"$SANDBOX/base"
+    -e '/^DRIVE_TEMP_DEVICES=/d' -e '/^FAN_PWM_DEVICES\{0,1\}=/d' "$SANDBOX/config" >"$SANDBOX/base"
 echo '# Keep this comment on restart.' >>"$SANDBOX/base"
 for key in FAN_PWM_DEVICE FAN_PWM_DEVICES both; do
     cp "$SANDBOX/base" "$SANDBOX/config"
     if [[ "$key" == both ]]; then
-        # An earlier version appended an empty list to legacy configs.
         echo "FAN_PWM_DEVICE=\"$hwmon/pwm2\"" >>"$SANDBOX/config"
         echo 'FAN_PWM_DEVICES=""' >>"$SANDBOX/config"
     else
         echo "$key=\"$hwmon/pwm2\"" >>"$SANDBOX/config"
     fi
-    cp "$SANDBOX/config" "$SANDBOX/before"
-    for _ in 1 2; do
+    for attempt in 1 2; do
         start_daemon
         wait_for_file_value "$hwmon/pwm2" 148
         stop_daemon
         assert_eq "$(get_pwm)" 37 "unselected channel: "
-        cmp "$SANDBOX/before" "$SANDBOX/config" || fail "startup changed the config with $key"
+        if [[ "$attempt" == 1 ]]; then
+            grep -q '^FAN_PWM_DEVICE=' "$SANDBOX/config" || fail "missing single PWM path"
+            grep -q '^FAN_PWM_DEVICES=' "$SANDBOX/config" || fail "missing PWM list"
+            grep -q '^# Keep this comment' "$SANDBOX/config" || fail "rewrote legacy config"
+            cp "$SANDBOX/config" "$SANDBOX/before"
+        else
+            cmp "$SANDBOX/before" "$SANDBOX/config" || fail "second startup changed config with $key"
+        fi
     done
 done
 cleanup_sandbox
-echo "  ✓ Either PWM key and legacy drive monitoring work across restarts without config changes"
+echo "  ✓ Either PWM key and legacy drive monitoring work across restarts"
+
+# A missing controller directory prevents ordinary files being created by a
+# write while the channel is offline. Restore it after the tenth loop.
+setup_sandbox
+use_stepped_clock
+raw="$SANDBOX/raw-device"
+mkdir "$raw"
+echo 0 >"$raw/pwm1"
+echo 90 >"$SANDBOX/cputemp"
+cat >>"$SANDBOX/config" <<EOF
+FAN_PWM_AUTODETECT=false
+FAN_PWM_DEVICE="$raw/pwm1"
+FAN_PWM_DEVICES=""
+EOF
+start_daemon
+run_loops 0
+assert_eq "$(cat "$raw/pwm1")" 255 "single channel without RPM: "
+grep -qE 'WARNING: Both FAN_PWM|Probing writable|RPM \(' "$SANDBOX/syslog" && fail "unexpected list handling"
+mv "$raw" "$raw.offline"
+run_loops 10
+echo 0 >"$raw.offline/pwm1"
+mv "$raw.offline" "$raw"
+run_loops 1
+assert_eq "$(cat "$raw/pwm1")" 255 "returning single channel in emergency: "
+stop_daemon
+assert_eq "$(cat "$raw/pwm1")" 173 "single channel on stop: "
+cleanup_sandbox
+echo "  ✓ A returning single PWM path resumes emergency cooling on the next loop"
 
 for mode in auto false true; do
     setup_sandbox
@@ -127,7 +161,7 @@ echo 37 >"$raw/pwm1"
 echo 2 >"$raw/pwm1_enable"
 echo 38 >"$hwmon/pwm2"
 echo 2 >"$hwmon/pwm2_enable"
-printf 'FAN_PWM_AUTODETECT=false\r\nFAN_PWM_DEVICE="%s"\r\n  FAN_PWM_DEVICES="%s, %s, %s"\r\n' \
+printf 'FAN_PWM_AUTODETECT=false\r\nFAN_PWM_DEVICE="%s"\r\n  FAN_PWM_DEVICES="%s\r\n    %s, %s"\r\n' \
     "$raw/pwm1" "$hwmon/pwm1" "$raw/pwm2" "$hwmon/pwm1" >>"$SANDBOX/config"
 echo 90 >"$SANDBOX/cputemp"
 start_daemon
@@ -141,6 +175,9 @@ echo 2 >"$raw/pwm2_enable"
 run_loops 10
 assert_eq "$(cat "$raw/pwm2_enable")" 1 "periodic detection: "
 assert_eq "$(cat "$raw/pwm2")" 255 "late channel in an emergency: "
+echo 0 >"$raw/pwm2"
+run_loops 1
+assert_eq "$(cat "$raw/pwm2")" 255 "restored selected channel: "
 stop_daemon
 for channel in "$hwmon/pwm1" "$raw/pwm2"; do
     assert_eq "$(cat "$channel")" 173 "safe speed after a stop: "

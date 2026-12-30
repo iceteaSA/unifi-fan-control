@@ -70,7 +70,7 @@ reset_detected_pwm() {
         reset_pwm "${FAN_PWM_DEVICE:-$HWMON_BASE/hwmon0/pwm1}"
     else
         # Keep the same path checks as read_device_list in fan-control.sh.
-        IFS=, read -r -a paths <<<"$FAN_PWM_DEVICES"
+        IFS=, read -r -a paths <<<"${FAN_PWM_DEVICES//$'\n'/,}"
         for pwm_file in "${paths[@]}"; do
             pwm_file=${pwm_file#"${pwm_file%%[![:blank:]]*}"}
             pwm_file=${pwm_file%"${pwm_file##*[![:blank:]]}"}
