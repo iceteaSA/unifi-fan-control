@@ -16,14 +16,14 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Pinned rather than apt-installed: the runner image's shellcheck drifts, and a
       # version skew makes the documented local gates disagree with CI. Bump these
       # deliberately, and re-run the gates locally at the same versions when you do.
       - name: Install pinned lint tools
         env:
-          SHELLCHECK_VERSION: v0.11.0
-          SHFMT_VERSION: v3.13.1
+          SHELLCHECK_VERSION: v0.12.0
+          SHFMT_VERSION: v3.15.0
         run: |
           set -euo pipefail
           curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" \
@@ -65,7 +65,7 @@ jobs:
             image: native
     name: test (${{ matrix.target }})
     steps:
-      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The MQTT tests (#49) start a local mosquitto broker.
       - name: Test in official Bash image
         if: matrix.image != 'native'
